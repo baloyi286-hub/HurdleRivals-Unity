@@ -42,6 +42,11 @@ var port := 8765
 var local_ip := "192.168.0.249"
 var start_button_ref: Button
 var instructions_label: Label
+var versus_ai := false
+var ai_lane_target := 1.5
+var ai_next_decision := 0.0
+var race_mode_button: Button
+var portraits: Array[SubViewportContainer] = []
 
 func _ready() -> void:
     _build_world()
@@ -79,6 +84,7 @@ func _build_world() -> void:
             _add_mesh(world, "LaneLine", Vector3(float(lane), -0.035, 125), Vector3(0.08, 0.025, 270), Color(1, 0.97, 0.84))
         _add_mesh(world, "Infield", Vector3(-17, -0.2, 125), Vector3(20, 0.3, 270), Color(0.23, 0.68, 0.27))
         _build_stadium(world)
+        _build_track_details(world)
         for z in range(14, 240, 14):
             for lane_x in [-4.5, -1.5, 1.5, 4.5]:
                 _make_hurdle(world, Vector3(lane_x, 0, z))
@@ -92,9 +98,10 @@ func _build_world() -> void:
         racers.append(runner)
         var camera := Camera3D.new()
         camera.current = true
-        camera.fov = 68
+        camera.fov = 62
         world.add_child(camera)
         cameras.append(camera)
+        _update_camera(i)
         var light := DirectionalLight3D.new()
         light.rotation_degrees = Vector3(-45, -25, 0)
         world.add_child(light)
@@ -158,9 +165,15 @@ func _build_runner(runner: Node3D, index: int) -> void:
     body_pivots.append(rig)
     _sphere(rig, "AthleticJersey", Vector3(0, 0.04, 0), Vector3(0.46, 0.62, 0.29), shirt)
     _sphere(rig, "Waist", Vector3(0, -0.42, 0), Vector3(0.41, 0.25, 0.3), shorts)
+    _sphere(rig, "JerseyTrim", Vector3(0, 0.43, 0.05), Vector3(0.45, 0.1, 0.29), Color(0.96, 0.96, 0.93) if index == 0 else Color(1.0, 0.81, 0.43))
+    _sphere(rig, "RaceBib", Vector3(0, 0.12, 0.29), Vector3(0.25, 0.23, 0.035), Color.WHITE)
     _sphere(rig, "Neck", Vector3(0, 0.67, 0), Vector3(0.15, 0.17, 0.16), skin)
     _sphere(rig, "Head", Vector3(0, 1.04, 0), Vector3(0.43, 0.48, 0.39), skin)
     _sphere(rig, "HairCap", Vector3(0, 1.39, -0.02), Vector3(0.45, 0.18, 0.4), hair)
+    _sphere(rig, "HairVolume", Vector3(0, 1.42, -0.12), Vector3(0.47, 0.31, 0.43), hair)
+    if index == 1:
+        _sphere(rig, "Ponytail", Vector3(0.3, 1.24, -0.38), Vector3(0.23, 0.39, 0.22), hair)
+        _sphere(rig, "HairTie", Vector3(0.28, 1.49, -0.3), Vector3(0.17, 0.11, 0.17), Color(0.98, 0.67, 0.86))
     for x in [-0.29, -0.14, 0.0, 0.14, 0.29]:
         _sphere(rig, "HairTuft", Vector3(x, 1.44 + 0.09 * cos(x * 6.0), 0.02), Vector3(0.14, 0.15, 0.17), hair)
     for side in [-1, 1]:
@@ -170,6 +183,9 @@ func _build_runner(runner: Node3D, index: int) -> void:
         _sphere(rig, "Brow", Vector3(sx * 0.18, 1.24, 0.355), Vector3(0.12, 0.04, 0.045), hair)
     _sphere(rig, "Nose", Vector3(0, 0.98, 0.39), Vector3(0.09, 0.11, 0.12), skin)
     _sphere(rig, "Smile", Vector3(0, 0.8, 0.36), Vector3(0.17, 0.035, 0.035), Color(0.35, 0.14, 0.12))
+    for side in [-1, 1]:
+        _sphere(rig, "EyeWhite", Vector3(float(side) * 0.18, 1.1, 0.35), Vector3(0.12, 0.12, 0.055), Color.WHITE)
+        _sphere(rig, "Pupil", Vector3(float(side) * 0.18, 1.1, 0.405), Vector3(0.055, 0.067, 0.026), Color(0.09, 0.12, 0.17))
     var runner_legs := []
     var runner_arms := []
     var runner_knees := []
@@ -262,6 +278,55 @@ func _build_stadium(world: Node3D) -> void:
                 _sphere(world, "Spectator", Vector3(stand_x, 3.2 + float(tier) * 0.75, z), Vector3(0.32, 0.45, 0.33), shirt)
                 _sphere(world, "SpectatorHead", Vector3(stand_x, 3.78 + float(tier) * 0.75, z), Vector3(0.24, 0.27, 0.24), Color(0.8, 0.55, 0.34))
 
+func _build_track_details(world: Node3D) -> void:
+    # Visual language ported from Playground StadiumEnvironment: saturated
+    # terracotta, white lane boundaries, teal/red seats, infield and signage.
+    _add_mesh(world, "InfieldGrass", Vector3(-24, -0.06, 125), Vector3(13, 0.12, 270), Color(0.27, 0.68, 0.35))
+    for side in [-1, 1]:
+        var sx: float = float(side)
+        _add_mesh(world, "InnerBarrier", Vector3(sx * 10.2, 0.62, 125), Vector3(0.24, 1.25, 270), Color(0.92, 0.95, 0.91))
+        for j in range(18):
+            var z: float = float(j) * 15.0 + 3.0
+            _add_mesh(world, "SponsorPanel", Vector3(sx * 10.35, 0.8, z), Vector3(0.08, 0.78, 8.2), Color(0.05, 0.55, 0.78) if j % 2 == 0 else Color(0.92, 0.24, 0.22))
+        for tier in range(4):
+            var x: float = sx * (13.0 + float(tier) * 1.45)
+            for j in range(45):
+                var z: float = float(j) * 5.8
+                var seat: Color = Color(0.92, 0.29, 0.22) if (j + tier) % 3 == 0 else Color(0.18, 0.67, 0.87)
+                _add_mesh(world, "ColoredSeat", Vector3(x, 2.62 + float(tier) * 0.75, z), Vector3(0.85, 0.24, 0.76), seat)
+    for j in range(18):
+        var z: float = float(j) * 14.0
+        _add_mesh(world, "TrackMark", Vector3(0, 0.004, z), Vector3(17.4, 0.015, 0.075), Color(1.0, 0.88, 0.72, 0.48))
+
+func _update_camera(i: int) -> void:
+    if i >= cameras.size() or i >= racers.size():
+        return
+    var runner: Node3D = racers[i]
+    # Character occupies lower third; upcoming hurdles dominate upper view.
+    cameras[i].position = runner.position + Vector3(0, 3.05, -6.0)
+    cameras[i].look_at(runner.position + Vector3(0, 0.65, 5.5), Vector3.UP)
+
+func _ai_update(delta: float, now: float) -> void:
+    if not versus_ai or winner >= 0 or now < float(stun_until[1]):
+        return
+    if now >= ai_next_decision:
+        ai_next_decision = now + 0.55
+        var ahead: float = racers[1].position.z + RUN_SPEED * 0.75
+        var next_hurdle: float = ceilf(ahead / 14.0) * 14.0
+        if next_hurdle - racers[1].position.z < 8.0:
+            ai_lane_target = -1.5 if ai_lane_target > 0.0 else 1.5
+        elif absf(racers[0].position.x - racers[1].position.x) > 2.2:
+            ai_lane_target = clampf(racers[0].position.x, -4.5, 4.5)
+    var dx: float = ai_lane_target - racers[1].position.x
+    if not peers.has(1):
+        peers[1] = {}
+    peers[1]["steer"] = 1 if dx > 0.5 else -1 if dx < -0.5 else 0
+    var next_barrier: float = ceilf(racers[1].position.z / 14.0) * 14.0
+    if next_barrier - racers[1].position.z < 4.0 and next_barrier - racers[1].position.z > 2.5 and racers[1].position.y <= 1.01:
+        peers[1]["jump"] = true
+    if absf(racers[1].position.z - racers[0].position.z) < 1.6 and absf(dx) < 2.0:
+        peers[1]["push"] = true
+
 func _build_hud() -> void:
     ui_layer = CanvasLayer.new()
     add_child(ui_layer)
@@ -339,6 +404,12 @@ func _build_hud() -> void:
     subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     subtitle.add_theme_font_size_override("font_size", 34)
     layout.add_child(subtitle)
+    race_mode_button = Button.new()
+    race_mode_button.text = "MODE: 2 PHONES (PRESS TO SWITCH)"
+    race_mode_button.custom_minimum_size = Vector2(600, 70)
+    race_mode_button.add_theme_font_size_override("font_size", 28)
+    race_mode_button.pressed.connect(_toggle_mode)
+    layout.add_child(race_mode_button)
     var instructions := Label.new()
     instructions.text = "Connect phones on the same Wi-Fi: http://%s:%d\nChoose Player 1 or Player 2 on your phone\nJump over hurdles • Steer • Push your rival" % [local_ip, port]
     instructions.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -358,6 +429,10 @@ func _build_hud() -> void:
     finish_label.add_theme_font_size_override("font_size", 62)
     canvas.add_child(finish_label)
 
+func _toggle_mode() -> void:
+    versus_ai = not versus_ai
+    race_mode_button.text = "MODE: SOLO VS AI" if versus_ai else "MODE: 2 PHONES"
+
 func _begin_race() -> void:
     intro_panel.visible = false
     race_started = true
@@ -372,6 +447,8 @@ func _begin_race() -> void:
         fall_started[i] = -100.0
         peers[i] = {"steer": 0}
     finish_label.text = ""
+    ai_next_decision = 0.0
+    ai_lane_target = 1.5
 
 func _unhandled_input(event: InputEvent) -> void:
     if not race_started and (event.is_action_pressed("ui_accept") or event.is_action_pressed("ui_select")):
@@ -394,7 +471,8 @@ func _process(delta: float) -> void:
             label.text = str(countdown) if countdown > 1 else "GO!"
         _sync_rival_views()
         return
-    var now := Time.get_ticks_msec() / 1000.0
+    var now: float = Time.get_ticks_msec() / 1000.0
+    _ai_update(delta, now)
     for i in range(2):
         var runner := racers[i]
         var fallen: bool = now < float(stun_until[i])
@@ -437,8 +515,7 @@ func _process(delta: float) -> void:
             velocities[i] = 0.0
         _animate_runner(i)
         _pose_fall(runner, i, now)
-        cameras[i].position = runner.position + Vector3(0, 3.1, -7.8)
-        cameras[i].look_at(runner.position + Vector3(0, 1.25, 10), Vector3.UP)
+        _update_camera(i)
         status_labels[i].text = "FALLEN! GETTING UP" if fallen else "%dm  •  %d falls" % [maxi(0, int(FINISH_Z - runner.position.z)), race_hits[i]]
     _sync_rival_views()
 
@@ -510,7 +587,11 @@ func _poll_network() -> void:
         var path := first_line.split(" ")[1] if first_line.split(" ").size() > 1 else "/"
         var response := ""
         var content_type := "text/plain"
-        if path.begins_with("/start"):
+        if path.begins_with("/mode?"):
+            versus_ai = path.contains("ai")
+            race_mode_button.text = "MODE: SOLO VS AI" if versus_ai else "MODE: 2 PHONES"
+            response = "OK"
+        elif path.begins_with("/start"):
             _begin_race()
             response = "STARTED"
         elif path.begins_with("/input?"):
