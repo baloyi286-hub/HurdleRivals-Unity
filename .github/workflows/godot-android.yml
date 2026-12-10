@@ -52,6 +52,15 @@ jobs:
           test -d "$ANDROID_HOME/platforms/android-35"
       - name: Import project and check scripts
         run: godot --headless --verbose --path . --editor --import --quit
+      - name: Validate game scripts and initialize scene
+        timeout-minutes: 3
+        run: |
+          set -o pipefail
+          godot --headless --path . --quit-after 5 2>&1 | tee /tmp/hurdle-smoke.log
+          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script|Invalid call|Invalid assignment" /tmp/hurdle-smoke.log; then
+            echo "Godot startup failed validation" >&2
+            exit 1
+          fi
       - name: Export Android APK
         timeout-minutes: 15
         run: |
