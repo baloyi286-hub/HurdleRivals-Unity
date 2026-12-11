@@ -285,7 +285,7 @@ export function TapButton({
       onPointerUp={unpress}
       onPointerCancel={unpress}
       onLostPointerCapture={unpress}>
-      {children}
+      {children as any}
     </button>
   );
 }
