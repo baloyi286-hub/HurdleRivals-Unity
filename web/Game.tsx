@@ -1340,6 +1340,7 @@ class CanvasErrorBoundary extends Component<
 }
 
 export function Game({
+  gameKey,
   gameState,
   setGameState,
   gameStateRef,
@@ -1353,6 +1354,7 @@ export function Game({
   onHudUpdate,
   multiplayer = false,
 }: {
+  gameKey: number;
   gameState: GameState;
   setGameState: React.Dispatch<React.SetStateAction<GameState>>;
   gameStateRef: MutableRefObject<GameState>;
@@ -1455,6 +1457,7 @@ export function Game({
                 timeStep={1 / 60}
                 interpolate={false}>
                 <RaceScene
+                  key={gameKey}
                   gameState={gameState}
                   setGameState={setGameState}
                   gameStateRef={gameStateRef}
