@@ -1370,7 +1370,11 @@ export function Game({
   const rivalCameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   // CRITICAL: Keep useInput bound here so keyboard stays active every frame on every device
   const inputRef = useInput(containerRef, {enabled: true, externalInputRef});
-  const [webGlAvailable, setWebGlAvailable] = useState(canCreateWebGLContext);
+  const [webGlAvailable, setWebGlAvailable] = useState(() =>
+    typeof window !== 'undefined' && 'AndroidBridge' in window
+      ? true // Avoid a second WebGL context on memory-constrained Android TV devices.
+      : canCreateWebGLContext(),
+  );
   // Android TV WebView has limited GPU bandwidth and can show an empty scene
   // when the multisampled post-processing framebuffer fails.
   const isAndroidTv = typeof window !== 'undefined' && 'AndroidBridge' in window;
@@ -1391,6 +1395,7 @@ export function Game({
                 preserveDrawingBuffer: false,
               }) ?? undefined)
             : undefined;
+        console.info('[HurdleRivals] Creating main Three.js renderer');
         const renderer = new THREE.WebGLRenderer({
           ...defaultProps,
           ...(context ? {context} : {}),
@@ -1419,6 +1424,7 @@ export function Game({
             shadows={!isAndroidTv}
             onCreated={({gl}) => {
               const canvas = gl.domElement;
+              console.info('[HurdleRivals] Main renderer ready', canvas.width, canvas.height, gl.capabilities.isWebGL2);
               canvas.addEventListener('webglcontextlost', (event) => {
                 event.preventDefault();
                 console.error('[HurdleRivals] WebGL context lost on Android TV');
