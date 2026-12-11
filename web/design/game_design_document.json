@@ -1,0 +1,108 @@
+{
+  "title": "Hurdle Rivals",
+  "language": [
+    "en"
+  ],
+  "hook": "Sprint leap and shove rivals",
+  "game_overview": "Race through a vibrant 3D cartoon stadium as John or Mary, leaping over hurdles and shoving your AI rival to claim first place across the finish line.",
+  "artstyle": "3d-cartoon",
+  "genre": "racing",
+  "winning_condition": "Cross the stadium finish line ahead of your AI rival in each heat to advance, and win the Final Championship Heat (Level 3) to claim overall victory.",
+  "losing_condition": "Your AI rival crosses the finish line ahead of you before you finish the race.",
+  "player_mode": "single_player",
+  "supported_orientations": [
+    "landscape",
+    "portrait"
+  ],
+  "input_methods": [
+    "touch",
+    "keyboard"
+  ],
+  "score_options": {
+    "score_type": "points",
+    "score_order": "higher_is_better"
+  },
+  "low_end_device_support": false,
+  "mobile_playable": true,
+  "content_descriptors": [],
+  "controls": [
+    {
+      "input": "A / D or Left / Right Arrows / Touch: Left-thumb floating stick (analog)",
+      "action": "Steer your runner smoothly left and right across the curved stadium track lanes."
+    },
+    {
+      "input": "Space / W / Up Arrow / Touch: Right-thumb Jump (tap)",
+      "action": "Leap cleanly over upcoming hurdles with timed clearance for bonus speed and power meter charge."
+    },
+    {
+      "input": "E / Shift / F / Touch: Right-thumb Push (tap)",
+      "action": "Deliver a shoulder shove when racing beside your rival to force a stumble or fall."
+    },
+    {
+      "input": "Q / Enter / Touch: Right-thumb Surge (tap)",
+      "action": "Activate a speed burst when your vertical colored power meter is charged."
+    }
+  ],
+  "sections": [
+    {
+      "title": "Touch Controls Plan",
+      "content": "Runners auto-sprint forward along the track on all devices so touch players never hold a throttle button. Left thumb controls an analog floating stick (X-axis lane steering rendered as an HTML DOM sibling overlay outside the Canvas), while the right thumb has three compact momentary tap buttons (Jump, Push, and Surge) positioned safely away from HUD panels; keyboard bindings stay active every frame.",
+      "summary": "Left-thumb analog steering stick and right-thumb Jump, Push, and Surge taps with auto-run active."
+    },
+    {
+      "title": "Design Pillars",
+      "content": "1. Vibrant Cartoon Sports Presentation: Stylized expressive runners, bright orange stadium track, and lively animated grandstands that read effortlessly at full speed. 2. Rhythmic Hurdle Mastery: Clean hurdle clearances build speed chains and fill the vertical power meter, while mistimed jumps send barriers tumbling and trigger dramatic stumble or fall recoveries. 3. Physical Head-to-Head Rivalry: Both John and Mary share the same physical track, weaving between lanes to shove, overtake, and fight to the tape.",
+      "summary": "Expressive cartoon athletics, tactile hurdle timing, and cheeky head-to-head rivalry."
+    },
+    {
+      "title": "Core Loop",
+      "content": "Each heat opens with a punchy 3-2-1-GO countdown as John and Mary crouch at the starting blocks. Runners automatically accelerate down the curved orange track while the player steers laterally, times jumps over striped hurdles, and shoves the AI rival when neck-and-neck. Clean jumps and successful shoves charge the vertical power meter for an explosive speed surge. Crossing the checkered finish arch first awards heat victory points, clean-clearance bonuses, and advances through 3 escalating Championship Heats (Qualifier, Semifinal, Championship Final) ending in Victory; finishing behind the rival triggers Game Over with instant retry.",
+      "summary": "Countdown -> Sprint & steer -> Clear hurdles & shove rival -> Surge to finish -> Advance championship heats."
+    },
+    {
+      "title": "Core Mechanics",
+      "content": "1. Auto-Sprint & Lane Steering: Runners accelerate smoothly along the curved track spine with crisp lateral steering across multiple white-lined lanes and banking lean. 2. Timed Hurdle Clearance: Jumping in the sweet spot before a hurdle triggers an athletic tuck-and-extend clearance animation, awarding Perfect Jump points, speed carry, and power meter charge; clipping a hurdle knocks its crossbar forward and forces a brief stumble or full tumble-and-get-up recovery. 3. Side-by-Side Pushing: Pressing Push when within shoulder range lunges into the rival, launching an impact burst that forces them to stumble or fall while losing speed; the AI rival can also shove back if the player lingers too close. 4. Vertical Power Meter & Surge: Clean jumps and rival shoves fill the tall vertical colored meter; tapping Surge unleashes a burst of top-end speed with wind streaks and FOV kick.",
+      "summary": "Auto-sprint steering, timed hurdle leaping, rival shoving with stumble/fall recovery, and power surge."
+    },
+    {
+      "title": "3D Camera & Movement Alignment",
+      "content": "3D Coordinate System: Standard Three.js right-handed space (+Y up, +X right, -Z forward). Track progression follows a continuous curved stadium oval parameterized by arc distance, with each runner's forward heading aligned to the track tangent (-Z in local space). Camera Perspective: A smooth third-person chase camera trails behind and slightly above the player's runner, framing the full athlete prominently in the lower-middle of the screen while clearly showcasing upcoming hurdles, curved lane lines, and the nearby rival. Camera dynamically responds to jumps, stumbles, surges (FOV widening), and portrait/landscape aspect ratios. Physics & Collision: Rapier-backed stadium floor and kinematic/procedural runner motion with crisp bounding-volume collision checks against hurdles, track curbs, and rival shoulder-check envelopes.",
+      "summary": "Behind-the-runner third-person chase camera aligned to the -Z forward track tangent."
+    },
+    {
+      "title": "3D Scene & Environment Structure",
+      "content": "Lighting & Atmosphere: A bright, sun-drenched daytime cartoon stadium theme using high-intensity physically correct lighting (warm sunlight with soft shadows, vibrant sky-to-turf hemisphere lighting, and crisp ambient fill) against a vivid cerulean sky with drifting stylized clouds. World Geometry: Procedural curved orange athletics track with crisp white lane markings, inner red-white curbs, lush striped green infield, raised multi-tier grandstands with colorful seating, advertising boards, stadium light towers, and a grand checkered finish arch. Instanced animated cartoon spectators in varied colors bounce and cheer dynamically during countdowns, shoves, and finishes. Hazard Affordance: Cartoon hurdles feature bright white-and-crimson striped top crossbars and subtle ground takeoff-zone markers so upcoming jumps telegraph cleanly at speed. Full Viewport & Safe HUD: The 3D Canvas fills the entire viewport while circular portraits, colored score banners, race progress bar, and the vertical power meter live in padded HTML/Tailwind overlays outside the central runner sightline.",
+      "summary": "Sun-drenched daytime athletics stadium with curved orange track, grandstands, and animated spectators."
+    },
+    {
+      "title": "Characters & Rival AI",
+      "content": "Players can choose to race as John (male cartoon athlete with oversized expressive head, sculpted brown hair, expressive eyes/brows/mouth, black-and-white running kit, and athletic shoes) or Mary (female cartoon athlete with oversized expressive head, stylized blue-purple hairstyle, expressive face, bright orange athletic top, dark athletic shorts, and matching shoes), with the other becoming the AI rival. Both runners feature connected articulated procedural cartoon geometry supporting Idle breathing, Acceleration, Sprinting, Jump Takeoff, Hurdle Clearance, Landing, Pushing, Being Pushed, Stumbling, Falling, Getting Up, Victory celebration, and Defeat reactions. The AI rival follows track lanes, times jumps with heat-scaled skill, weaves to overtake, attempts occasional shoves when side-by-side, and visibly stumbles, falls, and recovers when hit.",
+      "summary": "Playable stylized athletes John and Mary with full state animations and competitive AI."
+    },
+    {
+      "title": "Fairness Tools",
+      "content": "Each runner casts a crisp drop shadow directly onto the track to judge jump height and landing alignment. Subtle translucent takeoff strips ahead of hurdles cue ideal jump timing without cluttering the track. When the rival pulls right beside the player within shove range, a bright Push-Ready ring pulses around the contact zone, and a compact distance badge displays lead or lag in meters.",
+      "summary": "Takeoff zone markers, ground shadows, rival proximity badges, and off-screen lead/lag indicators."
+    },
+    {
+      "title": "Juice & Game Feel",
+      "content": "Anticipation Juice: Crouch-and-spring takeoff squash, arm-pump sprint cadence, and camera FOV expansion during Power Surge. State Change Juice: Rhythmic footstep dust trails on the orange track, landing dust bursts, glowing surge speed streaks, and crowd wave cheers. Impact Juice: Knocked hurdles spin forward with confetti/wood sparks, rival shoves trigger starburst shockwaves, brief hit-stop punch, micro camera shake, and crisp layered procedural SFX for footsteps, jumps, hurdle clatters, shoves, countdown tones, and victory fanfare.",
+      "summary": "Expressive squash-and-stretch, dust puffs, speed lines, knockable hurdles, and impact camera shake."
+    },
+    {
+      "title": "HUD & Presentation",
+      "content": "A bold cartoon sports-broadcast HUD frames the edges cleanly: top header displays circular stylized SVG portraits for John and Mary, color-coded nameplates and score/points panels, heat indicator, and a compact track progress bar showing both runners' positions toward the finish flag. Along the screen edge sits a tall vertical colored power meter with animated glow when Surge is ready, plus snappy floating callouts for PERFECT JUMP, SHOVE!, STUMBLE!, and 3-2-1-GO!",
+      "summary": "Broadcast cartoon sports HUD with circular character portraits, score banners, and vertical power meter."
+    },
+    {
+      "title": "Progression & Replayability",
+      "content": "Level 1 (Stadium Qualifier): Wide hurdle spacing and forgiving rival speed to master jump rhythm and shoving. Level 2 (Golden Semifinal): Tighter hurdle clusters, staggered double-hurdle lanes, and an agile rival who actively defends lanes. Level 3 (Championship Final): High-tempo full-stadium dash with rapid rhythm hurdles, aggressive rival shoves, and maximum crowd energy. Players earn points for clean clearances, perfect timing streaks, rival shoves, and finish placement.",
+      "summary": "Three escalating championship heats with faster pacing, denser hurdle patterns, and smarter rival AI."
+    },
+    {
+      "title": "Accessibility & Structural Integrity",
+      "content": "Structured flow: Start Screen (with John/Mary runner selector, How to Play, and Start Race) -> 3-2-1-GO Countdown -> Active 3D Race -> Level Complete / Victory / Game Over overlays with instant retry and replay. High-contrast hurdle stripes, clear status banners for Stumble/Recover/Surge, mute audio controls, pause menu with retry level, and full Playground score and save/resume integration.",
+      "summary": "Clean menu flow, character select, audio toggles, responsive mobile/desktop UI, and save/resume support."
+    }
+  ]
+}

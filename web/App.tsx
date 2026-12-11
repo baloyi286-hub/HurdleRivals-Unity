@@ -1,0 +1,870 @@
+// tslint:disable
+/* eslint-disable */
+import {
+  Info,
+  Play,
+  RotateCw,
+  Trophy,
+  Volume2,
+  VolumeX,
+  Zap,
+} from 'lucide-react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
+import {
+  AthletePortrait,
+  VerticalPowerMeter,
+} from './components/BroadcastPortraits';
+import {
+  FloatingStick,
+  TapButton,
+  createTouchState,
+  useTouchMode,
+  useTouchReset,
+} from './components/TouchControls';
+import {HEATS, THEME, TOTAL_LEVELS, getConfig} from './constants';
+import {Game} from './Game';
+import {createInitialInputSnapshot, type InputSnapshot} from './input';
+import type {AthleteId, RaceHudSnapshot} from './types';
+import BackgroundMusic from './utils/BackgroundMusic';
+import {
+  GameState,
+  MenuOverlay,
+  gameAudio,
+  useIsMobile,
+} from './utils/helper';
+import {
+  usePlayground,
+  usePlaygroundGameLifecycle,
+  usePlaygroundResume,
+} from './utils/usePlayground';
+
+interface CustomWindow extends Window {
+  canHandleBackKey?: boolean;
+}
+
+const DEFAULT_HUD: RaceHudSnapshot = {
+  playerId: 'john',
+  rivalId: 'mary',
+  playerProgress: 0,
+  rivalProgress: 0,
+  playerScore: 0,
+  rivalScore: 0,
+  powerMeter: 18,
+  surgeActive: false,
+  surgeReady: false,
+  shoveReady: false,
+  leadMeters: 0,
+  rank: 1,
+  streak: 0,
+  countdownLabel: '3',
+  calloutText: '',
+  calloutTone: 'gold',
+  calloutId: 0,
+  heatName: HEATS[0].name,
+  playerStatusTag: '',
+  rivalStatusTag: '',
+};
+
+export default function App() {
+  // --- PLAYGROUND SDK INTEGRATION ---
+  const {sdk, isReady} = usePlayground();
+  const isMobile = useIsMobile();
+  const sharedInputRef = useRef<InputSnapshot>(createInitialInputSnapshot());
+  const touchRef = useRef(createTouchState());
+  const showTouchControls = useTouchMode(touchRef);
+
+  // Do not remove: Playground save/resume
+  const {initialLevel, initialScore, persistenceEnabled, autoStartPending} =
+    usePlaygroundResume({
+      isReady,
+      onAutoStart: () => {
+        if (gameStateRef.current.status === 'START') {
+          initGame();
+        }
+      },
+    });
+
+  const startLevel = Math.min(initialLevel, TOTAL_LEVELS);
+  const startScore = initialScore;
+
+  const levelStartScoreRef = useRef(startScore);
+  const prevLevelRef = useRef(startLevel);
+  const runWonRef = useRef(false);
+
+  const [gameState, setGameState] = useState<GameState>({
+    status: 'START',
+    score: startScore,
+    level: startLevel,
+  });
+
+  const gameStateRef = useRef(gameState);
+  gameStateRef.current = gameState;
+
+  const [gameKey, setGameKey] = useState(0);
+  const [multiplayer, setMultiplayer] = useState(false);
+  const [selectedAthlete, setSelectedAthlete] = useState<AthleteId>('john');
+  const [isGameMenuOpen, setIsGameMenuOpen] = useState(false);
+  const [isHowToPlayOpen, setIsHowToPlayOpen] = useState(false);
+  const [sfxMuted, setSfxMuted] = useState(false);
+  const [musicMuted, setMusicMuted] = useState(false);
+  const [assistOn, setAssistOn] = useState(false);
+  const assistOnRef = useRef(assistOn);
+  assistOnRef.current = assistOn;
+
+  const [hud, setHud] = useState<RaceHudSnapshot>(DEFAULT_HUD);
+  const [showDesktopHint, setShowDesktopHint] = useState(true);
+
+  // Reset touch state whenever game status, visibility, or pause menu changes
+  useTouchReset(touchRef, gameState.status, showTouchControls, isGameMenuOpen);
+
+  // Load stylized Google Fonts for cartoon sports broadcast look
+  useEffect(() => {
+    const id = 'hurdle-rivals-fonts';
+    if (!document.getElementById(id)) {
+      const link = document.createElement('link');
+      link.id = id;
+      link.rel = 'stylesheet';
+      link.href =
+        'https://fonts.googleapis.com/css2?family=Bungee&family=Fredoka:wght@500;700;800&display=swap';
+      document.head.appendChild(link);
+    }
+    gameAudio.setVolume(getConfig('defaultSfxVolume'));
+  }, []);
+
+  // Auto-hide desktop control hint after 5 seconds of gameplay
+  useEffect(() => {
+    if (gameState.status !== 'PLAYING') return;
+    setShowDesktopHint(true);
+    const timer = window.setTimeout(() => setShowDesktopHint(false), 5500);
+    return () => window.clearTimeout(timer);
+  }, [gameState.status, gameKey]);
+
+  useEffect(() => {
+    if (gameState.level !== prevLevelRef.current) {
+      prevLevelRef.current = gameState.level;
+      levelStartScoreRef.current = gameStateRef.current.score;
+    }
+  }, [gameState.level]);
+
+  useEffect(() => {
+    if (gameState.status === 'VICTORY') {
+      runWonRef.current = true;
+    }
+  }, [gameState.status]);
+
+  useEffect(() => {
+    const canHandleBackKey = ['PLAYING', 'PAUSED'].includes(gameState.status);
+    (window as unknown as Record<string, unknown>).canHandleBackKey =
+      canHandleBackKey;
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage(
+        {
+          type: 'PLAYGROUND_CAN_HANDLE_BACK_KEY',
+          value: canHandleBackKey,
+        },
+        '*',
+      );
+    }
+  }, [gameState.status]);
+
+  // --- Game Init / Run Control ---
+  const startRun = useCallback(
+    (level: number, score: number) => {
+      const clampedLevel = Math.min(TOTAL_LEVELS, Math.max(1, level));
+      levelStartScoreRef.current = score;
+      prevLevelRef.current = clampedLevel;
+      runWonRef.current = false;
+      Object.assign(sharedInputRef.current, createInitialInputSnapshot());
+      setIsGameMenuOpen(false);
+      setIsHowToPlayOpen(false);
+      setHud({
+        ...DEFAULT_HUD,
+        playerId: selectedAthlete,
+        rivalId: selectedAthlete === 'john' ? 'mary' : 'john',
+        playerScore: score,
+        heatName: HEATS[clampedLevel - 1].name,
+      });
+      setGameState((prev) => ({
+        ...prev,
+        status: 'PLAYING',
+        level: clampedLevel,
+        score,
+      }));
+      setGameKey((prev) => prev + 1);
+
+      if (sdk) {
+        sdk.startGame();
+      }
+    },
+    [sdk, selectedAthlete],
+  );
+
+  // START and TRY AGAIN
+  const initGame = useCallback(() => {
+    gameAudio.playConfirmSelect();
+    if (persistenceEnabled && !runWonRef.current) {
+      startRun(gameStateRef.current.level, levelStartScoreRef.current);
+    } else {
+      startRun(1, 0);
+    }
+  }, [startRun, persistenceEnabled]);
+
+  // PLAY AGAIN after VICTORY
+  const resetGame = useCallback(() => {
+    gameAudio.playConfirmSelect();
+    startRun(1, 0);
+  }, [startRun]);
+
+  // Advance from LEVEL_COMPLETE to next Championship Heat
+  const nextHeat = useCallback(() => {
+    gameAudio.playConfirmSelect();
+    const nextLv = Math.min(TOTAL_LEVELS, gameStateRef.current.level + 1);
+    startRun(nextLv, gameStateRef.current.score);
+  }, [startRun]);
+
+  const retryCurrentHeat = useCallback(() => {
+    gameAudio.playCrispClick();
+    setIsGameMenuOpen(false);
+    setIsHowToPlayOpen(false);
+    startRun(gameStateRef.current.level, levelStartScoreRef.current);
+  }, [startRun]);
+
+  const quitToMenu = useCallback(() => {
+    gameAudio.playCrispClick();
+    setIsGameMenuOpen(false);
+    setIsHowToPlayOpen(false);
+    setGameState((prev) => ({...prev, status: 'START'}));
+  }, []);
+
+  const toggleMenu = useCallback(() => {
+    gameAudio.playCrispClick();
+    if (isHowToPlayOpen) {
+      setIsHowToPlayOpen(false);
+      return;
+    }
+    setIsGameMenuOpen((prev) => !prev);
+  }, [isHowToPlayOpen]);
+
+  // --- PLAYGROUND SDK SCORE & LIFECYCLE REPORTING ---
+  usePlaygroundGameLifecycle(gameState, sdk);
+
+  // Auto-start when ?autoplay is in the URL
+  const hasAutoplayed = useRef(false);
+  useEffect(() => {
+    if (
+      !hasAutoplayed.current &&
+      new URLSearchParams(window.location.search).has('autoplay')
+    ) {
+      hasAutoplayed.current = true;
+      initGame();
+    }
+  }, [initGame]);
+
+  const isMusicPlaying =
+    ['PLAYING', 'LEVEL_COMPLETE'].includes(gameState.status) &&
+    !isGameMenuOpen &&
+    !isHowToPlayOpen;
+
+  const playerDisplayName = selectedAthlete === 'john' ? 'JOHN' : 'MARY';
+  const rivalDisplayName = selectedAthlete === 'john' ? 'MARY' : 'JOHN';
+  const currentHeat =
+    HEATS[Math.min(TOTAL_LEVELS, Math.max(1, gameState.level)) - 1];
+
+  const leadStr =
+    Math.abs(hud.leadMeters) < 0.5
+      ? 'TIED'
+      : hud.leadMeters > 0
+        ? `+${Math.round(hud.leadMeters)}m`
+        : `${Math.round(hud.leadMeters)}m`;
+
+  const calloutStyle =
+    hud.calloutTone === 'gold'
+      ? 'bg-amber-400 text-slate-950 border-white'
+      : hud.calloutTone === 'cyan'
+        ? 'bg-cyan-400 text-slate-950 border-white'
+        : hud.calloutTone === 'orange'
+          ? 'bg-orange-500 text-white border-amber-200'
+          : 'bg-red-600 text-white border-red-200';
+
+  return (
+    <div
+      style={{fontFamily: THEME.fontFamily}}
+      className="fixed inset-0 overflow-hidden touch-none flex flex-col bg-sky-950 text-white select-none">
+      <BackgroundMusic
+        url={getConfig('backgroundMusicUrl')}
+        isPlaying={isMusicPlaying}
+        isMuted={musicMuted}
+        volume={getConfig('defaultMusicVolume')}
+      />
+
+      {/* BROADCAST SPORTS HUD HEADER (compact, zero 360px overflow, top-right reserved for Menu) */}
+      {gameState.status === 'PLAYING' && (
+        <header className="w-full max-w-full overflow-x-hidden flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1 px-2 sm:px-3 py-1.5 bg-gradient-to-r from-slate-950/90 via-slate-900/85 to-slate-950/90 border-b-2 border-amber-400/50 z-20 shrink-0">
+          {/* Left/Center Broadcast Race Strip */}
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+            {/* Player Portrait + Score Banner */}
+            <div className="flex items-center gap-1.5 bg-slate-800/90 border border-sky-400/60 rounded-full pr-2 pl-0.5 py-0.5 min-w-0">
+              <AthletePortrait
+                athlete={selectedAthlete}
+                size={28}
+                highlighted={hud.rank === 1}
+              />
+              <div className="flex items-center gap-1 text-[10px] sm:text-xs font-extrabold whitespace-nowrap">
+                <span
+                  className={
+                    selectedAthlete === 'john'
+                      ? 'text-sky-300'
+                      : 'text-orange-300'
+                  }>
+                  {playerDisplayName}
+                </span>
+                <span className="px-1 py-0.2 rounded bg-amber-400 text-slate-950 font-black">
+                  {hud.rank === 1 ? '1ST' : '2ND'}
+                </span>
+                <span className="text-yellow-300 font-black">
+                  {hud.playerScore}
+                </span>
+              </div>
+            </div>
+
+            {/* Compact Track Progress Bar + Heat Pill */}
+            <div className="flex items-center gap-1.5 bg-slate-800/85 border border-white/20 rounded-full px-2 py-0.5 min-w-0">
+              <span className="text-[10px] sm:text-xs font-black text-amber-300 whitespace-nowrap">
+                H{gameState.level}/{TOTAL_LEVELS}
+              </span>
+              <div className="relative w-16 sm:w-28 h-2.5 rounded-full bg-orange-950 border border-orange-400/70 overflow-visible">
+                {/* Rival marker */}
+                <div
+                  style={{left: `${Math.round(hud.rivalProgress * 92)}%`}}
+                  className={`absolute top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border border-white transition-[left] duration-75 ${
+                    selectedAthlete === 'john'
+                      ? 'bg-orange-500'
+                      : 'bg-sky-400'
+                  }`}
+                />
+                {/* Player marker */}
+                <div
+                  style={{left: `${Math.round(hud.playerProgress * 92)}%`}}
+                  className={`absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full border-2 border-yellow-300 z-10 transition-[left] duration-75 ${
+                    selectedAthlete === 'john'
+                      ? 'bg-sky-400'
+                      : 'bg-orange-500'
+                  }`}
+                />
+              </div>
+              <span
+                className={`text-[10px] sm:text-xs font-black whitespace-nowrap ${
+                  hud.leadMeters >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                }`}>
+                {leadStr}
+              </span>
+            </div>
+
+            {/* Rival Badge (hidden on narrow <400px portrait to guarantee zero overflow) */}
+            <div className="hidden min-[420px]:flex items-center gap-1 bg-slate-800/80 border border-white/20 rounded-full pr-2 pl-0.5 py-0.5">
+              <AthletePortrait
+                athlete={hud.rivalId}
+                size={24}
+                highlighted={hud.rank === 2}
+              />
+              <span className="text-[10px] sm:text-xs font-bold text-slate-200 whitespace-nowrap">
+                {rivalDisplayName}
+              </span>
+              {hud.rivalStatusTag && (
+                <span className="text-[9px] font-black px-1 rounded bg-rose-500 text-white whitespace-nowrap">
+                  {hud.rivalStatusTag}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Top-Right Reserved Exclusively for Menu Button */}
+          <button
+            type="button"
+            onClick={toggleMenu}
+            aria-label="Game Menu"
+            className="shrink-0 bg-amber-400 hover:bg-amber-300 active:scale-95 text-slate-950 font-black text-xs px-3 py-1.5 rounded-lg border-2 border-white shadow transition-transform">
+            Menu
+          </button>
+        </header>
+      )}
+
+      {gameState.status === 'START' && (
+        <div className="z-30 flex justify-center items-center gap-3 py-2 bg-slate-950/85">
+          <button className={`px-5 py-2 rounded-lg font-black ${!multiplayer ? 'bg-amber-400 text-slate-950' : 'bg-slate-700'}`} onClick={() => setMultiplayer(false)}>1 PLAYER · VS AI</button>
+          <button className={`px-5 py-2 rounded-lg font-black ${multiplayer ? 'bg-amber-400 text-slate-950' : 'bg-slate-700'}`} onClick={() => setMultiplayer(true)}>2 PLAYERS · PHONES</button>
+          {multiplayer && <span className="text-xs text-sky-200">Connect phones: {window.AndroidBridge?.getControllerUrl() ?? 'Android TV only'}</span>}
+        </div>
+      )}
+      {/* MAIN 3D VIEWPORT + SAFE DOM OVERLAYS */}
+      <div className="flex-1 w-full min-h-0 relative overflow-hidden">
+        <Game
+          key={gameKey}
+          multiplayer={multiplayer}
+          gameState={gameState}
+          setGameState={setGameState}
+          gameStateRef={gameStateRef}
+          externalInputRef={sharedInputRef}
+          touchRef={touchRef}
+          assistOnRef={assistOnRef}
+          selectedAthlete={selectedAthlete}
+          isGameMenuOpen={isGameMenuOpen}
+          isHowToPlayOpen={isHowToPlayOpen}
+          onToggleMenu={toggleMenu}
+          onHudUpdate={setHud}
+        />
+
+        {multiplayer && gameState.status === 'PLAYING' && <div className="absolute inset-x-0 top-2 z-20 pointer-events-none flex justify-around font-black text-xl"><span className="bg-sky-700/85 px-4 rounded-xl">JOHN · P1</span><span className="bg-orange-600/85 px-4 rounded-xl">MARY · P2</span></div>}
+        {multiplayer && <div className="absolute left-1/2 top-0 bottom-0 w-1 bg-white/80 z-10 pointer-events-none" />}
+        {/* Vertical Colored Power Meter (docked safely at top-right BELOW header & ABOVE touch cluster) */}
+        {gameState.status === 'PLAYING' && (
+          <div className="absolute right-2.5 top-3 z-20 pointer-events-none flex flex-col items-end gap-1.5">
+            <VerticalPowerMeter
+              value={hud.powerMeter}
+              surgeActive={hud.surgeActive}
+              surgeReady={hud.surgeReady}
+              compact={showTouchControls || isMobile}
+            />
+            {hud.playerStatusTag && (
+              <div className="px-2 py-0.5 rounded-full bg-slate-950/85 border border-yellow-300 text-[10px] font-black text-yellow-300 shadow">
+                {hud.playerStatusTag}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Shove-Ready Alert Pill (top-left below header, zero overlap with touch zone) */}
+        {gameState.status === 'PLAYING' && hud.shoveReady && (
+          <div className="absolute left-3 top-3 z-20 pointer-events-none">
+            <div className="px-2.5 py-1 rounded-full bg-orange-500 border-2 border-yellow-200 text-white text-xs font-black shadow-lg animate-pulse">
+              {showTouchControls ? 'SHOVE READY!' : 'SHOVE READY! [E / SHIFT]'}
+            </div>
+          </div>
+        )}
+
+        {/* Centered 3-2-1-GO! Countdown Badge */}
+        {gameState.status === 'PLAYING' &&
+          !isGameMenuOpen &&
+          !isHowToPlayOpen &&
+          hud.countdownLabel && (
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-20">
+              <div
+                style={{fontFamily: THEME.displayFont}}
+                className={`px-7 py-3 rounded-2xl border-4 shadow-2xl text-4xl sm:text-5xl tracking-wider ${
+                  hud.countdownLabel === 'GO!'
+                    ? 'bg-emerald-500 text-white border-yellow-300 scale-110'
+                    : 'bg-slate-950/85 text-yellow-300 border-amber-400'
+                }`}>
+                {hud.countdownLabel}
+              </div>
+            </div>
+          )}
+
+        {/* Dynamic Action Callout Toast (PERFECT JUMP / SHOVE / SURGE / STUMBLE) */}
+        {gameState.status === 'PLAYING' &&
+          !hud.countdownLabel &&
+          hud.calloutText && (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 pointer-events-none z-20">
+              <div
+                key={hud.calloutId}
+                className={`px-3.5 py-1 rounded-full border-2 font-black text-xs sm:text-sm tracking-wide shadow-lg whitespace-nowrap ${calloutStyle}`}>
+                {hud.calloutText}
+              </div>
+            </div>
+          )}
+
+        {/* Auto-hiding Desktop Control Hint (never shown when touch controls active) */}
+        {gameState.status === 'PLAYING' &&
+          !showTouchControls &&
+          !isMobile &&
+          showDesktopHint && (
+            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 pointer-events-none z-10">
+              <div className="px-3 py-1 rounded-full bg-slate-950/75 border border-white/20 text-sky-100 text-xs font-semibold whitespace-nowrap">
+                A/D or Arrows: Steer · Space/W: Jump · E/Shift: Push · Q: Surge
+              </div>
+            </div>
+          )}
+
+        {/* TWO-THUMB MOBILE TOUCH CONTROLS (HTML DOM sibling outside <Game />) */}
+        {showTouchControls &&
+          gameState.status === 'PLAYING' &&
+          !isGameMenuOpen &&
+          !isHowToPlayOpen && (
+            <div className="absolute inset-0 z-30 pointer-events-none">
+              <FloatingStick
+                touch={touchRef}
+                radius={getConfig('stickRadiusPx')}
+                axis="x"
+                className="left-8 w-[calc(50%-40px)] max-w-[220px] h-[42%] max-h-[180px] min-h-[120px]"
+                style={{
+                  bottom: 'calc(28px + env(safe-area-inset-bottom, 0px))',
+                }}
+              />
+              <div
+                className="absolute right-8 flex flex-wrap justify-end items-end gap-2.5 max-w-[calc(50%-40px)]"
+                style={{
+                  bottom: 'calc(28px + env(safe-area-inset-bottom, 0px))',
+                }}>
+                <TapButton
+                  touch={touchRef}
+                  name="surge"
+                  className={`w-14 h-14 min-w-[48px] min-h-[48px] rounded-full border-2 font-black text-[11px] flex flex-col items-center justify-center shrink-0 shadow-lg ${
+                    hud.surgeReady || hud.surgeActive
+                      ? 'border-yellow-200 bg-cyan-500/85 text-slate-950 ring-2 ring-cyan-300'
+                      : 'border-white/40 bg-slate-800/70 text-slate-200'
+                  }`}>
+                  <Zap size={16} />
+                  <span>SURGE</span>
+                </TapButton>
+                <TapButton
+                  touch={touchRef}
+                  name="push"
+                  className={`w-14 h-14 min-w-[48px] min-h-[48px] rounded-full border-2 font-black text-[11px] flex flex-col items-center justify-center shrink-0 shadow-lg ${
+                    hud.shoveReady
+                      ? 'border-yellow-200 bg-orange-500/90 text-white ring-2 ring-amber-300'
+                      : 'border-orange-200/70 bg-orange-600/75 text-white'
+                  }`}>
+                  <span>PUSH</span>
+                </TapButton>
+                <TapButton
+                  touch={touchRef}
+                  name="jump"
+                  className="w-16 h-16 min-w-[48px] min-h-[48px] rounded-full border-2 border-emerald-200 bg-emerald-500/85 text-slate-950 font-black text-xs flex items-center justify-center shrink-0 shadow-lg">
+                  JUMP
+                </TapButton>
+              </div>
+            </div>
+          )}
+      </div>
+
+      {/* START SCREEN MODAL (mounted at root, fits 800x360 & 844x390 cleanly) */}
+      {gameState.status === 'START' && !autoStartPending && !isHowToPlayOpen && (
+        <MenuOverlay tone="neutral" zIndex={40}>
+          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-slate-900 border-4 border-amber-400 rounded-2xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
+            <h1
+              style={{fontFamily: THEME.displayFont}}
+              className="text-3xl sm:text-4xl [@media(max-height:450px)]:text-2xl leading-tight text-amber-400 text-center drop-shadow">
+              {getConfig('title')}
+            </h1>
+            <p className="text-sky-100 text-xs sm:text-sm text-center line-clamp-2 [@media(max-height:450px)]:hidden">
+              Sprint the curved stadium oval, time your leaps over hurdles, and
+              shove your rival to win all 3 Championship Heats!
+            </p>
+
+            {/* Choose Runner: JOHN or MARY */}
+            <div className="w-full grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  gameAudio.playCrispClick();
+                  setSelectedAthlete('john');
+                }}
+                className={`flex items-center justify-center gap-2 px-3 py-2 rounded-xl border-2 font-extrabold text-sm min-h-[48px] transition-all ${
+                  selectedAthlete === 'john'
+                    ? 'bg-sky-500/25 border-yellow-300 text-white shadow-md'
+                    : 'bg-slate-800 border-slate-600 text-slate-300 hover:border-sky-400'
+                }`}>
+                <AthletePortrait
+                  athlete="john"
+                  size={34}
+                  highlighted={selectedAthlete === 'john'}
+                />
+                <span>JOHN</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  gameAudio.playCrispClick();
+                  setSelectedAthlete('mary');
+                }}
+                className={`flex items-center justify-center gap-2 px-3 py-2 rounded-xl border-2 font-extrabold text-sm min-h-[48px] transition-all ${
+                  selectedAthlete === 'mary'
+                    ? 'bg-orange-500/25 border-yellow-300 text-white shadow-md'
+                    : 'bg-slate-800 border-slate-600 text-slate-300 hover:border-orange-400'
+                }`}>
+                <AthletePortrait
+                  athlete="mary"
+                  size={34}
+                  highlighted={selectedAthlete === 'mary'}
+                />
+                <span>MARY</span>
+              </button>
+            </div>
+
+            {/* Primary CTA above secondary How to Play */}
+            <div className="w-full grid grid-cols-1 [@media(max-height:450px)]:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={initGame}
+                autoFocus
+                data-testid="start-button"
+                className="w-full min-h-[48px] px-4 py-2.5 [@media(max-height:450px)]:py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-base sm:text-lg [@media(max-height:450px)]:text-sm border-2 border-white shadow-lg flex items-center justify-center gap-2">
+                <Play size={20} />
+                START RACE
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  gameAudio.playCrispClick();
+                  setIsHowToPlayOpen(true);
+                }}
+                className="w-full min-h-[48px] px-4 py-2.5 [@media(max-height:450px)]:py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-200 font-bold text-sm sm:text-base border-2 border-slate-600 flex items-center justify-center gap-2">
+                <Info size={18} />
+                How to Play
+              </button>
+            </div>
+          </div>
+        </MenuOverlay>
+      )}
+
+      {/* GAME MENU / PAUSE MODAL (ONLY Resume is full-width; all secondary actions in 2-col grid) */}
+      {gameState.status === 'PLAYING' && isGameMenuOpen && !isHowToPlayOpen && (
+        <MenuOverlay tone="neutral" zIndex={40}>
+          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-slate-900 border-4 border-sky-400 rounded-2xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
+            <h2
+              style={{fontFamily: THEME.displayFont}}
+              className="text-2xl sm:text-3xl [@media(max-height:450px)]:text-xl text-amber-400 text-center">
+              GAME MENU
+            </h2>
+            <p className="text-xs text-sky-200 font-semibold [@media(max-height:450px)]:hidden">
+              Heat {gameState.level}/{TOTAL_LEVELS}: {currentHeat.name}
+            </p>
+
+            {/* Full-width Resume CTA */}
+            <button
+              type="button"
+              autoFocus
+              onClick={() => {
+                gameAudio.playCrispClick();
+                setIsGameMenuOpen(false);
+              }}
+              className="w-full min-h-[48px] px-4 py-2.5 [@media(max-height:450px)]:py-2 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black text-base sm:text-lg [@media(max-height:450px)]:text-sm border-2 border-white shadow flex items-center justify-center gap-2">
+              <Play size={20} />
+              Resume
+            </button>
+
+            {/* All Secondary Buttons in compact 2-column grid (3 rows total) */}
+            <div className="w-full grid grid-cols-2 gap-2 [@media(max-height:450px)]:gap-1.5">
+              <button
+                type="button"
+                onClick={retryCurrentHeat}
+                className="min-h-[48px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold text-sm border-2 border-slate-600 flex items-center justify-center gap-1.5">
+                <RotateCw size={16} />
+                Try Level Again
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  gameAudio.playCrispClick();
+                  setIsHowToPlayOpen(true);
+                }}
+                className="min-h-[48px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-200 font-bold text-sm border-2 border-slate-600 flex items-center justify-center gap-1.5">
+                <Info size={16} />
+                How to Play
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const muted = gameAudio.toggleMute();
+                  setSfxMuted(muted);
+                }}
+                className="min-h-[48px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm border-2 border-slate-600 flex items-center justify-center gap-1.5">
+                {sfxMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+                SFX: {sfxMuted ? 'Off' : 'On'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMusicMuted((m) => !m)}
+                className="min-h-[48px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm border-2 border-slate-600 flex items-center justify-center gap-1.5">
+                {musicMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+                Music: {musicMuted ? 'Off' : 'On'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  gameAudio.playCrispClick();
+                  setAssistOn((a) => !a);
+                }}
+                className={`min-h-[48px] px-3 py-2 rounded-xl font-bold text-sm border-2 flex items-center justify-center ${
+                  assistOn
+                    ? 'bg-cyan-500/25 border-cyan-300 text-cyan-200'
+                    : 'bg-slate-800 border-slate-600 text-slate-200 hover:bg-slate-700'
+                }`}>
+                Assist: {assistOn ? 'On' : 'Off'}
+              </button>
+              <button
+                type="button"
+                onClick={quitToMenu}
+                className="min-h-[48px] px-3 py-2 rounded-xl bg-rose-900/70 hover:bg-rose-800 text-rose-100 font-bold text-sm border-2 border-rose-500/70 flex items-center justify-center">
+                Quit to Menu
+              </button>
+            </div>
+          </div>
+        </MenuOverlay>
+      )}
+
+      {/* HOW TO PLAY OVERLAY (higher zIndex, heavily dimmed backdrop, returns cleanly to trigger screen) */}
+      {isHowToPlayOpen && (
+        <div className="fixed inset-0 z-50 bg-black/90 overflow-y-auto touch-auto">
+          <div className="min-h-full flex flex-col items-center p-4">
+            <div className="m-auto w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-slate-900 border-4 border-amber-400 rounded-2xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
+              <h2
+                style={{fontFamily: THEME.displayFont}}
+                className="text-2xl sm:text-3xl [@media(max-height:450px)]:text-xl text-amber-400 text-center">
+                HOW TO PLAY
+              </h2>
+              <div className="w-full space-y-2 text-xs sm:text-sm text-sky-100 bg-slate-800/90 p-3 rounded-xl border border-slate-700">
+                <p>
+                  <strong className="text-amber-300">Auto-Sprint &amp; Steer:</strong>{' '}
+                  Runners sprint automatically! Steer across lanes with{' '}
+                  <strong>A / D</strong>, <strong>Left / Right Arrows</strong>, or
+                  the <strong>left touch stick</strong>.
+                </p>
+                <p>
+                  <strong className="text-emerald-300">Timed Hurdle Jumps:</strong>{' '}
+                  Tap <strong>Space / W / Up</strong> or <strong>JUMP</strong> at
+                  the golden takeoff strip to clear hurdles cleanly and charge
+                  your Power Meter!
+                </p>
+                <p>
+                  <strong className="text-orange-300">Shoulder Shove:</strong>{' '}
+                  Pull beside your rival and tap <strong>E / Shift / F</strong>{' '}
+                  or <strong>PUSH</strong> to knock them off stride!
+                </p>
+                <p>
+                  <strong className="text-cyan-300">Power Surge:</strong> Once
+                  your Power Meter reaches 50%+, tap <strong>Q / Enter</strong>{' '}
+                  or <strong>SURGE</strong> to burst ahead and smash through
+                  hurdles!
+                </p>
+              </div>
+              <button
+                type="button"
+                autoFocus
+                onClick={() => {
+                  gameAudio.playCrispClick();
+                  setIsHowToPlayOpen(false);
+                }}
+                className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-base border-2 border-white shadow">
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* LEVEL COMPLETE MODAL (Heat 1 & Heat 2) */}
+      {gameState.status === 'LEVEL_COMPLETE' && (
+        <MenuOverlay tone="victory" zIndex={40}>
+          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-slate-900 border-4 border-emerald-400 rounded-2xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
+            <div className="flex items-center gap-3 [@media(max-height:450px)]:hidden">
+              <AthletePortrait athlete={selectedAthlete} size={52} highlighted />
+              <Trophy size={40} className="text-yellow-400" />
+            </div>
+            <h2
+              style={{fontFamily: THEME.displayFont}}
+              className="text-3xl sm:text-4xl [@media(max-height:450px)]:text-2xl text-emerald-400 text-center leading-tight">
+              HEAT {gameState.level} WON!
+            </h2>
+            <p className="text-sky-100 text-sm text-center font-bold">
+              {playerDisplayName} beat {rivalDisplayName} · Score:{' '}
+              <span className="text-yellow-300">{gameState.score}</span>
+            </p>
+            <div className="w-full grid grid-cols-1 [@media(max-height:450px)]:grid-cols-2 gap-2">
+              <button
+                type="button"
+                autoFocus
+                onClick={nextHeat}
+                className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black text-base border-2 border-white shadow flex items-center justify-center gap-2">
+                <Play size={20} />
+                NEXT HEAT
+              </button>
+              <button
+                type="button"
+                onClick={quitToMenu}
+                className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm border-2 border-slate-600">
+                Quit to Menu
+              </button>
+            </div>
+          </div>
+        </MenuOverlay>
+      )}
+
+      {/* VICTORY MODAL (Championship Final Won) */}
+      {gameState.status === 'VICTORY' && (
+        <MenuOverlay tone="victory" zIndex={40}>
+          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-slate-900 border-4 border-yellow-400 rounded-2xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
+            <div className="flex items-center gap-3 [@media(max-height:450px)]:hidden">
+              <AthletePortrait athlete={selectedAthlete} size={56} highlighted />
+              <Trophy size={46} className="text-yellow-400" />
+            </div>
+            <h2
+              style={{fontFamily: THEME.displayFont}}
+              className="text-3xl sm:text-4xl [@media(max-height:450px)]:text-2xl text-yellow-400 text-center leading-tight">
+              CHAMPION!
+            </h2>
+            <p className="text-sky-100 text-sm text-center font-bold">
+              {playerDisplayName} sweeps the Hurdle Rivals Cup! Final Score:{' '}
+              <span className="text-yellow-300">{gameState.score}</span>
+            </p>
+            <div className="w-full grid grid-cols-1 [@media(max-height:450px)]:grid-cols-2 gap-2">
+              <button
+                type="button"
+                autoFocus
+                onClick={resetGame}
+                data-testid="start-button"
+                className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-black text-base border-2 border-white shadow flex items-center justify-center gap-2">
+                <RotateCw size={20} />
+                PLAY AGAIN
+              </button>
+              <button
+                type="button"
+                onClick={quitToMenu}
+                className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm border-2 border-slate-600">
+                Main Menu
+              </button>
+            </div>
+          </div>
+        </MenuOverlay>
+      )}
+
+      {/* GAME OVER MODAL (Rival crossed finish line first) */}
+      {gameState.status === 'GAME_OVER' && (
+        <MenuOverlay tone="danger" zIndex={40}>
+          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-slate-900 border-4 border-rose-500 rounded-2xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
+            <div className="flex items-center gap-3 [@media(max-height:450px)]:hidden">
+              <AthletePortrait athlete={hud.rivalId} size={52} highlighted />
+            </div>
+            <h2
+              style={{fontFamily: THEME.displayFont}}
+              className="text-3xl sm:text-4xl [@media(max-height:450px)]:text-2xl text-rose-400 text-center leading-tight">
+              2ND PLACE!
+            </h2>
+            <p className="text-rose-100 text-sm text-center font-bold">
+              {rivalDisplayName} edged ahead at the tape! Score:{' '}
+              <span className="text-yellow-300">{gameState.score}</span>
+            </p>
+            <div className="w-full grid grid-cols-1 [@media(max-height:450px)]:grid-cols-2 gap-2">
+              <button
+                type="button"
+                autoFocus
+                onClick={initGame}
+                data-testid="start-button"
+                className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-base border-2 border-white shadow flex items-center justify-center gap-2">
+                <RotateCw size={20} />
+                TRY AGAIN
+              </button>
+              <button
+                type="button"
+                onClick={quitToMenu}
+                className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm border-2 border-slate-600">
+                Main Menu
+              </button>
+            </div>
+          </div>
+        </MenuOverlay>
+      )}
+    </div>
+  );
+}

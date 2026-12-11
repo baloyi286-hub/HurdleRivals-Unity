@@ -1,0 +1,76 @@
+{
+  "schema": [
+    {
+      "name": "baseSprintSpeed",
+      "type": "number",
+      "label": "Sprint Speed",
+      "default": 16.5,
+      "min": 12,
+      "max": 24,
+      "step": 0.5
+    },
+    {
+      "name": "surgeSpeedBonus",
+      "type": "number",
+      "label": "Surge Speed Bonus",
+      "default": 6.5,
+      "min": 3,
+      "max": 12,
+      "step": 0.5
+    },
+    {
+      "name": "jumpVelocity",
+      "type": "number",
+      "label": "Jump Velocity",
+      "default": 10.6,
+      "min": 8,
+      "max": 14,
+      "step": 0.2
+    },
+    {
+      "name": "lateralSpeed",
+      "type": "number",
+      "label": "Lane Steer Speed",
+      "default": 8.5,
+      "min": 5,
+      "max": 14,
+      "step": 0.5
+    },
+    {
+      "name": "shovePower",
+      "type": "number",
+      "label": "Shove Impact",
+      "default": 1.0,
+      "min": 0.5,
+      "max": 2.0,
+      "step": 0.1
+    },
+    {
+      "name": "surgeDurationSec",
+      "type": "number",
+      "label": "Surge Duration (s)",
+      "default": 2.6,
+      "min": 1.5,
+      "max": 5.0,
+      "step": 0.1
+    },
+    {
+      "name": "defaultMusicVolume",
+      "type": "number",
+      "label": "Default Music Volume",
+      "default": 0.22,
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+    }
+  ],
+  "values": {
+    "baseSprintSpeed": 16.5,
+    "surgeSpeedBonus": 6.5,
+    "jumpVelocity": 10.6,
+    "lateralSpeed": 8.5,
+    "shovePower": 1.0,
+    "surgeDurationSec": 2.6,
+    "defaultMusicVolume": 0.22
+  }
+}
