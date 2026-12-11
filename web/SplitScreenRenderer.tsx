@@ -25,12 +25,15 @@ export function SplitScreenRenderer({rivalCameraRef}: {rivalCameraRef: MutableRe
     gl.setScissorTest(true);
     gl.setViewport(0, 0, leftWidth, h);
     gl.setScissor(0, 0, leftWidth, h);
+    gl.clear(true, true, true);
     gl.render(scene, primary);
     gl.clearDepth();
     gl.setViewport(leftWidth, 0, rightWidth, h);
     gl.setScissor(leftWidth, 0, rightWidth, h);
+    gl.clear(true, true, true);
     gl.render(scene, rival);
     gl.setScissorTest(false);
+    gl.setViewport(0, 0, w, h);
   }, 1);
   return null;
 }
