@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.os.Bundle;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
+import android.webkit.ConsoleMessage;
+import android.util.Log;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.WebResourceRequest;
@@ -25,10 +27,17 @@ public final class MainActivity extends Activity {
     web = new WebView(this);
     web.setBackgroundColor(0xff061a2d);
     web.getSettings().setJavaScriptEnabled(true);
+    web.setLayerType(View.LAYER_TYPE_HARDWARE, null);
     web.getSettings().setDomStorageEnabled(true);
     web.getSettings().setAllowFileAccess(true);
     web.getSettings().setMediaPlaybackRequiresUserGesture(false);
-    web.setWebChromeClient(new WebChromeClient());
+    WebView.setWebContentsDebuggingEnabled(true);
+    web.setWebChromeClient(new WebChromeClient() {
+      @Override public boolean onConsoleMessage(ConsoleMessage message) {
+        Log.i("HurdleRivalsWeb", message.messageLevel() + " " + message.sourceId() + ":" + message.lineNumber() + " " + message.message());
+        return true;
+      }
+    });
     final WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
       .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
       .build();
