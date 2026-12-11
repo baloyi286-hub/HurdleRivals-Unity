@@ -1289,11 +1289,11 @@ function canCreateWebGLContext(): boolean {
     const probeCanvas = document.createElement('canvas');
     probeCanvas.width = 1;
     probeCanvas.height = 1;
-    const gl = probeCanvas.getContext('webgl2');
+    const gl = probeCanvas.getContext('webgl2', {powerPreference: 'low-power'});
     if (!gl) return false;
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    probeCanvas.width = 0;
-    probeCanvas.height = 0;
+    // Do not explicitly lose the probe context: some Android TV GPU drivers
+    // invalidate the active Three.js context as well.
+    // Let the browser release the probe naturally.
     return true;
   } catch {
     return false;
@@ -1387,7 +1387,7 @@ export function Game({
             ? (defaultProps.canvas.getContext('webgl2', {
                 alpha: false,
                 antialias: false,
-                powerPreference: 'high-performance',
+                powerPreference: 'default',
                 preserveDrawingBuffer: false,
               }) ?? undefined)
             : undefined;
@@ -1396,7 +1396,7 @@ export function Game({
           ...(context ? {context} : {}),
           alpha: false,
           antialias: false,
-          powerPreference: 'high-performance',
+          powerPreference: 'default',
           preserveDrawingBuffer: false,
         });
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1417,6 +1417,16 @@ export function Game({
         <CanvasErrorBoundary>
           <Canvas
             shadows={!isAndroidTv}
+            onCreated={({gl}) => {
+              const canvas = gl.domElement;
+              canvas.addEventListener('webglcontextlost', (event) => {
+                event.preventDefault();
+                console.error('[HurdleRivals] WebGL context lost on Android TV');
+              });
+              canvas.addEventListener('webglcontextrestored', () => {
+                console.info('[HurdleRivals] WebGL context restored');
+              });
+            }}
             dpr={isAndroidTv ? 1 : [1, 1.25]}
             camera={INITIAL_CAMERA_CONFIG}
             gl={createGlRenderer}>
