@@ -1417,7 +1417,7 @@ export function Game({
                 alpha: false,
                 antialias: false,
                 powerPreference: 'default',
-                preserveDrawingBuffer: false,
+                preserveDrawingBuffer: true,
               }) ?? undefined)
             : undefined;
         console.info('[HurdleRivals] Creating main Three.js renderer');
@@ -1450,6 +1450,21 @@ export function Game({
             onCreated={({gl}) => {
               const canvas = gl.domElement;
               console.info('[HurdleRivals] Main renderer ready', canvas.width, canvas.height, gl.capabilities.isWebGL2);
+              if (isAndroidTv) {
+                const checkPixels = () => {
+                  try {
+                    const ctx = gl.getContext();
+                    const pixels = new Uint8Array(4);
+                    const positions = [[0.5,0.5],[0.25,0.5],[0.75,0.5],[0.5,0.25]];
+                    const samples = positions.map(([x,y]) => {
+                      ctx.readPixels(Math.floor(canvas.width*x), Math.floor(canvas.height*y), 1, 1, ctx.RGBA, ctx.UNSIGNED_BYTE, pixels);
+                      return Array.from(pixels);
+                    });
+                    console.info('[HurdleRivals] TV framebuffer pixels', JSON.stringify({samples, glError:ctx.getError(), canvasRect:canvas.getBoundingClientRect().toJSON(), css:{display:getComputedStyle(canvas).display,opacity:getComputedStyle(canvas).opacity,visibility:getComputedStyle(canvas).visibility}}));
+                  } catch (e) {console.error('[HurdleRivals] Framebuffer diagnostic failed',e);}
+                };
+                setTimeout(checkPixels, 6500);
+              }
               canvas.addEventListener('webglcontextlost', (event) => {
                 event.preventDefault();
                 console.error('[HurdleRivals] WebGL context lost on Android TV');
