@@ -1346,6 +1346,22 @@ class CanvasErrorBoundary extends Component<
   }
 }
 
+const TvCameraMarker = () => {
+  const {camera, scene} = useThree();
+  useEffect(() => {
+    const geometry = new THREE.BoxGeometry(0.65, 0.65, 0.65);
+    const material = new THREE.MeshBasicMaterial({color: 0xff00ff, depthTest: false, depthWrite: false});
+    const marker = new THREE.Mesh(geometry, material);
+    marker.position.set(0, 0, -2);
+    marker.renderOrder = 10000;
+    camera.add(marker);
+    scene.add(camera);
+    console.info('[HurdleRivals] TV camera marker attached');
+    return () => { camera.remove(marker); geometry.dispose(); material.dispose(); };
+  }, [camera, scene]);
+  return null;
+};
+
 export function Game({
   gameKey,
   gameState,
@@ -1445,6 +1461,7 @@ export function Game({
             dpr={isAndroidTv ? 1 : [1, 1.25]}
             camera={INITIAL_CAMERA_CONFIG}
             gl={createGlRenderer}>
+            {isAndroidTv && <TvCameraMarker />}
             {/* TV diagnostic: if this bright cube is visible, WebGL drawing works independently of Rapier. */}
             {isAndroidTv && <mesh position={[46, 3.6, 38]}><boxGeometry args={[3, 3, 3]} /><meshBasicMaterial color="#ff00ff" depthTest={false} /></mesh>}
             <Suspense fallback={null}>
