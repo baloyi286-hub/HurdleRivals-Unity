@@ -399,7 +399,7 @@ export default function App() {
       {/* MAIN 3D VIEWPORT + SAFE DOM OVERLAYS */}
       <div className="flex-1 w-full min-h-0 relative overflow-hidden">
         <Game
-          key={gameKey}
+          gameKey={gameKey}
           multiplayer={multiplayer}
           gameState={gameState}
           setGameState={setGameState}
