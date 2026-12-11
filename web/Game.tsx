@@ -333,6 +333,9 @@ function RaceScene({
     }
     const touch = touchRef.current;
     const dtRaw = Math.min(rawDelta, 0.08);
+    // Countdown uses wall-clock elapsed time, not simulation time: on slower
+    // TV hardware a frame can exceed 80ms and must not stretch 3-2-1-GO.
+    const countdownElapsed = Math.min(rawDelta, 0.5);
 
     // Handle Escape key edge-trigger cleanly for pause/menu toggle
     if (input) {
@@ -405,7 +408,7 @@ function RaceScene({
 
     // --- 1. LAUNCH COUNTDOWN BEAT (3 · 2 · 1 · GO!) ---
     if (!sim.raceStarted) {
-      sim.countdownTimer -= dt;
+      sim.countdownTimer -= countdownElapsed;
       const tick = Math.ceil(sim.countdownTimer / 0.6);
       if (tick < sim.lastCountdownTick && tick >= 1 && tick <= 3) {
         sim.lastCountdownTick = tick;
@@ -1368,6 +1371,9 @@ export function Game({
   // CRITICAL: Keep useInput bound here so keyboard stays active every frame on every device
   const inputRef = useInput(containerRef, {enabled: true, externalInputRef});
   const [webGlAvailable, setWebGlAvailable] = useState(canCreateWebGLContext);
+  // Android TV WebView has limited GPU bandwidth and can show an empty scene
+  // when the multisampled post-processing framebuffer fails.
+  const isAndroidTv = typeof window !== 'undefined' && 'AndroidBridge' in window;
 
   const isPaused =
     gameState.status !== 'PLAYING' || isGameMenuOpen || isHowToPlayOpen;
@@ -1410,8 +1416,8 @@ export function Game({
       {webGlAvailable ? (
         <CanvasErrorBoundary>
           <Canvas
-            shadows
-            dpr={[1, 1.25]}
+            shadows={!isAndroidTv}
+            dpr={isAndroidTv ? 1 : [1, 1.25]}
             camera={INITIAL_CAMERA_CONFIG}
             gl={createGlRenderer}>
             <Suspense fallback={null}>
@@ -1448,7 +1454,7 @@ export function Game({
                 />
               </Physics>
 
-              {!multiplayer && <EffectComposer multisampling={4}>
+              {!multiplayer && !isAndroidTv && <EffectComposer multisampling={4}>
                 <Bloom
                   luminanceThreshold={1.15}
                   luminanceSmoothing={0.85}
