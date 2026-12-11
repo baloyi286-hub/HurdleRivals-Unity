@@ -289,10 +289,10 @@ export function Overlay({
             onClick={onAction}
             data-testid="start-button"
             className={`bg-white text-black px-6 md:px-8 py-2 md:py-3 rounded-full font-bold text-lg md:text-xl transition-colors flex items-center gap-2 ${BUTTON_CLASS[tone]}`}>
-            {icon}
+            {icon as any}
             {actionLabel}
           </button>
-          {children}
+          {children as any}
         </div>
       </div>
     </dialog>
@@ -370,7 +370,7 @@ export function MenuOverlay({
       style={{zIndex}}>
       <div className="min-h-full flex flex-col items-center p-4">
         <div className="m-auto w-full max-w-md flex flex-col items-center">
-          {children}
+          {children as any}
         </div>
       </div>
     </div>
