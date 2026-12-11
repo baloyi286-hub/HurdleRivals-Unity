@@ -43,7 +43,7 @@ function buildOvalRibbonGeometry(
   yOuter: number,
   segments: number,
   vRepeat: number,
-): THREE.BufferGeometry {
+): any {
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
