@@ -210,7 +210,8 @@ function RaceScene({
   multiplayer,
   rivalCameraRef,
 }: RaceSceneProps & {multiplayer: boolean; rivalCameraRef: MutableRefObject<THREE.PerspectiveCamera | null>}) {
-  const {camera, size} = useThree();
+  const {camera, size, gl, scene} = useThree();
+  const diagnosticsLoggedRef = useRef(false);
 
   const level = Math.min(TOTAL_LEVELS, Math.max(1, gameState.level || 1));
   const heat = HEATS[level - 1];
@@ -320,6 +321,12 @@ function RaceScene({
   }, [camera]);
 
   useFrame(({clock}, rawDelta) => {
+    if (!diagnosticsLoggedRef.current && clock.elapsedTime > 3) {
+      diagnosticsLoggedRef.current = true;
+      let meshes = 0;
+      scene.traverse((obj) => { if ((obj as THREE.Mesh).isMesh) meshes++; });
+      console.info('[HurdleRivals] Scene diagnostic', JSON.stringify({meshes, camera:camera.position.toArray(), cameraDirection:camera.getWorldDirection(new THREE.Vector3()).toArray(), drawCalls:gl.info.render.calls, triangles:gl.info.render.triangles, viewport:[size.width,size.height], gameStatus:gameStateRef.current.status}));
+    }
     const sim = simRef.current;
     const input = inputRef.current;
     const phoneOne = window.HurdleControllers?.get(1);
@@ -1438,6 +1445,8 @@ export function Game({
             dpr={isAndroidTv ? 1 : [1, 1.25]}
             camera={INITIAL_CAMERA_CONFIG}
             gl={createGlRenderer}>
+            {/* TV diagnostic: if this bright cube is visible, WebGL drawing works independently of Rapier. */}
+            {isAndroidTv && <mesh position={[46, 3.6, 38]}><boxGeometry args={[3, 3, 3]} /><meshBasicMaterial color="#ff00ff" depthTest={false} /></mesh>}
             <Suspense fallback={null}>
               {/* Physically-scaled Bright Daytime Stadium Lighting Rig */}
               <ambientLight
