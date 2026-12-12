@@ -1433,7 +1433,7 @@ export function Game({
             shadows={!isAndroidTv}
             onCreated={({gl}) => {
               const canvas = gl.domElement;
-              console.info('[HurdleRivals] Main renderer ready', canvas.width, canvas.height, gl.capabilities.isWebGL2);
+              console.info('[HurdleRivals] Main renderer ready', canvas.width, canvas.height, gl.capabilities.isWebGL2, 'DPR', gl.getPixelRatio());
               if (isAndroidTv) {
                 const wrapper = containerRef.current;
                 const canvases = Array.from(document.querySelectorAll('canvas'));
@@ -1480,7 +1480,7 @@ export function Game({
                 console.info('[HurdleRivals] WebGL context restored');
               });
             }}
-            dpr={isAndroidTv ? 1 : [1, 1.25]}
+            dpr={isAndroidTv ? 2 : [1, 1.25]}
             camera={INITIAL_CAMERA_CONFIG}
             gl={createGlRenderer}>
             <Suspense fallback={null}>
