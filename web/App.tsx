@@ -167,6 +167,52 @@ export default function App() {
     }
   }, [gameState.status]);
 
+  // Android TV: D-pad navigation for all HTML menus and result/leaderboard dialogs.
+  // Capture before the gameplay keyboard handler consumes arrow/Enter keys.
+  useEffect(() => {
+    if (!('AndroidBridge' in window)) return;
+    const focusFirst = () => {
+      const modal = document.querySelector('[role="dialog"]') ??
+        document.querySelector('.fixed.z-50, .fixed.z-40');
+      const root = modal ?? document;
+      const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+        .filter(b => b.getClientRects().length > 0);
+      const preferred = buttons.find(b => /dismiss|continue|next heat|play again|try again|start race/i.test(b.textContent ?? ''));
+      (preferred ?? buttons[0])?.focus({preventScroll:true});
+    };
+    const timer = window.setTimeout(focusFirst, 100);
+    const handler = (event: KeyboardEvent) => {
+      const keys = ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter',' ','NumpadEnter'];
+      if (!keys.includes(event.key)) return;
+      // During active gameplay, leave directional controls with the racer unless a menu is open.
+      if (gameState.status === 'PLAYING' && !isGameMenuOpen && !isHowToPlayOpen) return;
+      const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+        .filter(b => {const r=b.getBoundingClientRect(); const st=getComputedStyle(b); return r.width>0 && r.height>0 && st.visibility!=='hidden' && st.display!=='none';});
+      if (!buttons.length) return;
+      const current = document.activeElement as HTMLElement;
+      if (event.key === 'Enter' || event.key === 'NumpadEnter' || event.key === ' ') {
+        if (current instanceof HTMLButtonElement && buttons.includes(current)) {
+          event.preventDefault(); event.stopImmediatePropagation(); current.click();
+        } else {event.preventDefault(); event.stopImmediatePropagation(); focusFirst();}
+        return;
+      }
+      event.preventDefault(); event.stopImmediatePropagation();
+      const active = buttons.includes(current as HTMLButtonElement) ? current : null;
+      if (!active) {focusFirst(); return;}
+      const a=active.getBoundingClientRect(), ax=a.left+a.width/2, ay=a.top+a.height/2;
+      const horizontal=event.key==='ArrowLeft'||event.key==='ArrowRight';
+      const sign=event.key==='ArrowLeft'||event.key==='ArrowUp'?-1:1;
+      const candidates=buttons.filter(b=>b!==active).map(b=>{
+        const r=b.getBoundingClientRect(), dx=r.left+r.width/2-ax, dy=r.top+r.height/2-ay;
+        const primary=(horizontal?dx:dy)*sign, secondary=Math.abs(horizontal?dy:dx);
+        return {b,score:primary+secondary*2,primary};
+      }).filter(x=>x.primary>3).sort((a,b)=>a.score-b.score);
+      (candidates[0]?.b ?? active).focus({preventScroll:true});
+    };
+    window.addEventListener('keydown',handler,true);
+    return ()=>{window.clearTimeout(timer);window.removeEventListener('keydown',handler,true);};
+  },[gameState.status,isGameMenuOpen,isHowToPlayOpen,multiplayer]);
+
   // --- Game Init / Run Control ---
   const startRun = useCallback(
     (level: number, score: number) => {
