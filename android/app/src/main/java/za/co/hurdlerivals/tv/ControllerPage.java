@@ -2,10 +2,29 @@ package za.co.hurdlerivals.tv;
 
 final class ControllerPage {
  static final String HTML = """
- <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"/>
- <style>body{font-family:system-ui;background:#081c30;color:white;text-align:center;touch-action:none;margin:0;padding:15px}button{background:#1d81b2;border:3px solid #fff;color:white;border-radius:20px;font-weight:900;font-size:22px;min-height:75px}button:active,.active{background:#f49c24}select{font-size:22px;padding:12px}main{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-top:25px}.wide{grid-column:span 2}</style></head><body>
- <h1>HURDLE RIVALS</h1><label>Controller <select id="player"><option value="1">JOHN · PLAYER 1</option><option value="2">MARY · PLAYER 2</option></select></label><p id="status">Connected to TV</p>
- <main><button data-key="left">◀ LEFT</button><button data-key="right">RIGHT ▶</button><button data-key="jump" class="wide">JUMP</button><button data-key="push">PUSH</button><button data-key="surge">SURGE</button></main><script src="/controller.js"></script></body></html>
+ <!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover"/>
+ <meta name="theme-color" content="#081c30"/>
+ <style>
+ *{box-sizing:border-box}body{font-family:system-ui,-apple-system,sans-serif;background:radial-gradient(ellipse at top,#165b82,#081c30 65%);color:white;text-align:center;touch-action:none;margin:0;min-height:100dvh;padding:14px;user-select:none}
+ h1{margin:2px 0 4px;color:#facc15;font-size:clamp(24px,6vw,38px);font-weight:1000;letter-spacing:1px;text-shadow:0 3px 0 #103047}
+ .subtitle{font-size:11px;font-weight:900;letter-spacing:2px;color:#7dd3fc} .top{display:flex;align-items:center;justify-content:center;gap:10px;margin:12px auto}
+ select{font-weight:900;font-size:16px;padding:10px;border:2px solid #facc15;border-radius:10px;background:#172c43;color:white}
+ #status{font-size:12px;color:#86efac;font-weight:800;margin:6px}
+ main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;max-width:650px;margin:12px auto}
+ button{border:3px solid rgba(255,255,255,.9);border-radius:17px;color:#081c30;font-weight:1000;font-size:clamp(16px,5vw,24px);min-height:clamp(72px,17vh,120px);box-shadow:0 6px 0 rgba(0,0,0,.35);touch-action:none}
+ button:active,.active{transform:translateY(3px);box-shadow:0 2px 0 rgba(0,0,0,.35);filter:brightness(1.2)}
+ [data-key=left],[data-key=right]{background:#38bdf8}
+ [data-key=jump]{background:#facc15}
+ [data-key=push]{background:#fb923c}
+ [data-key=surge]{background:#22d3ee}
+ .wide{grid-column:span 2}.hint{font-size:11px;color:#bae6fd;margin:10px}
+ </style></head><body>
+ <div class="subtitle">THE CHAMPIONSHIP RACE</div><h1>HURDLE RIVALS</h1>
+ <div class="top"><label for="player">RUNNER</label><select id="player"><option value="1">PLAYER 1 · JOHN</option><option value="2">PLAYER 2 · MARY</option></select></div>
+ <p id="status">Connecting to TV...</p>
+ <main><button data-key="left">◀ LEFT</button><button data-key="right">RIGHT ▶</button><button data-key="jump" class="wide">▲ JUMP</button><button data-key="push">PUSH</button><button data-key="surge">⚡ BOOST</button></main>
+ <p class="hint">Keep this screen open while racing. Both phones must be on the same Wi-Fi as the TV.</p>
+ <script src="/controller.js"></script></body></html>
  """;
  static final String SCRIPT = """
  const keys={left:false,right:false,jump:false,push:false,surge:false};
