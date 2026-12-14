@@ -260,7 +260,7 @@ export class FakePlaygroundSDK {
     console.log(`🛑 [Fake SDK] gameOver called.`);
     this._broadcast({type: 'GAME_OVER', lobbyId});
     this._triggerLobbyStatus('GAME_ENDED');
-    this._showMockLeaderboard();
+    // The Android TV app renders its own persistent device-local leaderboard.
   }
 
   pauseStateChanged(isPaused: boolean): void {
