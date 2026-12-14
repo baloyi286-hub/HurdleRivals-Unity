@@ -364,33 +364,6 @@ export class FakePlaygroundSDK {
     });
 
     const leaderboardData = [...realPlayers];
-    const lastRealScore =
-      sortedPlayers.length > 0
-        ? sortedPlayers[sortedPlayers.length - 1].score || 0
-        : 0;
-
-    const mockGlobal = [
-      {name: 'Spectator_Alpha', scoreOffset: -100},
-      {name: 'Casual_Gamer', scoreOffset: -250},
-      {name: 'Speedrunner_99', scoreOffset: -400},
-    ];
-
-    [].concat(mockGlobal.slice(0, 0) as any).forEach((mock: any) => {
-      const rank = leaderboardData.length + 1;
-      let rankLabel = `${rank}`;
-      if (rank === 2) rankLabel = `🥈 2`;
-      else if (rank === 3) rankLabel = `🥉 3`;
-
-      const mockScore = Math.max(0, lastRealScore + mock.scoreOffset);
-
-      leaderboardData.push({
-        rank: rankLabel,
-        name: mock.name,
-        score: `${mockScore} pts`,
-        active: false,
-      });
-    });
-
     leaderboardData.forEach((p) => {
       const row = document.createElement('div');
       Object.assign(row.style, {
@@ -457,6 +430,7 @@ export class FakePlaygroundSDK {
     });
     closeBtn.onclick = () => {
       overlay.remove();
+      window.removeEventListener('keydown', onRemoteKey, true);
     };
     card.appendChild(closeBtn);
 
