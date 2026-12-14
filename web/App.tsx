@@ -103,6 +103,8 @@ export default function App() {
   const [gameKey, setGameKey] = useState(0);
   const [multiplayer, setMultiplayer] = useState(false);
   const [selectedAthlete, setSelectedAthlete] = useState<AthleteId>('john');
+  const [playerName, setPlayerName] = useState(() => localStorage.getItem('hurdle-rivals-player-name') ?? '');
+  useEffect(() => { localStorage.setItem('hurdle-rivals-player-name', playerName); (window as any).__HURDLE_PLAYER_NAME__ = playerName.trim() || 'Player 1'; }, [playerName]);
   const [isGameMenuOpen, setIsGameMenuOpen] = useState(false);
   const [isHowToPlayOpen, setIsHowToPlayOpen] = useState(false);
   const [sfxMuted, setSfxMuted] = useState(false);
@@ -186,10 +188,12 @@ export default function App() {
       if (!keys.includes(event.key)) return;
       // During active gameplay, leave directional controls with the racer unless a menu is open.
       if (gameState.status === 'PLAYING' && !isGameMenuOpen && !isHowToPlayOpen) return;
-      const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+      if (document.activeElement instanceof HTMLInputElement && !['ArrowDown','ArrowUp','Enter','NumpadEnter'].includes(event.key)) return;
+      const buttons = Array.from(document.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)'))
         .filter(b => {const r=b.getBoundingClientRect(); const st=getComputedStyle(b); return r.width>0 && r.height>0 && st.visibility!=='hidden' && st.display!=='none';});
       if (!buttons.length) return;
       const current = document.activeElement as HTMLElement;
+      if (current instanceof HTMLInputElement && (event.key === 'Enter' || event.key === 'NumpadEnter')) { event.preventDefault(); current.blur(); return; }
       if (event.key === 'Enter' || event.key === 'NumpadEnter' || event.key === ' ') {
         if (current instanceof HTMLButtonElement && buttons.includes(current)) {
           event.preventDefault(); event.stopImmediatePropagation(); current.click();
@@ -197,7 +201,7 @@ export default function App() {
         return;
       }
       event.preventDefault(); event.stopImmediatePropagation();
-      const active = buttons.includes(current as HTMLButtonElement) ? current : null;
+      const active = buttons.includes(current) ? current : null;
       if (!active) {focusFirst(); return;}
       const a=active.getBoundingClientRect(), ax=a.left+a.width/2, ay=a.top+a.height/2;
       const horizontal=event.key==='ArrowLeft'||event.key==='ArrowRight';
@@ -311,7 +315,7 @@ export default function App() {
     !isGameMenuOpen &&
     !isHowToPlayOpen;
 
-  const playerDisplayName = selectedAthlete === 'john' ? 'JOHN' : 'MARY';
+  const playerDisplayName = playerName.trim() || (selectedAthlete === 'john' ? 'JOHN' : 'MARY');
   const rivalDisplayName = selectedAthlete === 'john' ? 'MARY' : 'JOHN';
   const currentHeat =
     HEATS[Math.min(TOTAL_LEVELS, Math.max(1, gameState.level)) - 1];
@@ -597,7 +601,12 @@ export default function App() {
               shove your rival to win all 3 Championship Heats!
             </p>
 
-            {/* Choose Runner: JOHN or MARY */}
+            <label className="w-full text-xs font-bold text-sky-200" htmlFor="player-name">PLAYER NAME</label>
+            <input id="player-name" type="text" maxLength={20} value={playerName}
+              onChange={e => setPlayerName(e.target.value)}
+              placeholder="Enter your name" autoComplete="off"
+              className="w-full rounded-lg border-2 border-sky-400 bg-slate-800 text-white px-3 py-2 font-bold focus:border-yellow-300 focus:outline-none" />
+            {/* Choose runner with the remote D-pad */}
             <div className="w-full grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -615,7 +624,7 @@ export default function App() {
                   size={34}
                   highlighted={selectedAthlete === 'john'}
                 />
-                <span>JOHN</span>
+                <span>{selectedAthlete === 'john' && playerName.trim() ? playerName.trim() : 'JOHN'}</span>
               </button>
 
               <button
@@ -634,7 +643,7 @@ export default function App() {
                   size={34}
                   highlighted={selectedAthlete === 'mary'}
                 />
-                <span>MARY</span>
+                <span>{selectedAthlete === 'mary' && playerName.trim() ? playerName.trim() : 'MARY'}</span>
               </button>
             </div>
 
