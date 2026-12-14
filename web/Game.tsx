@@ -1414,7 +1414,8 @@ export function Game({
           preserveDrawingBuffer: false,
         });
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        renderer.toneMappingExposure = 1.08;
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+        renderer.toneMappingExposure = 1.28;
         return renderer;
       } catch (err) {
         console.error(err);
