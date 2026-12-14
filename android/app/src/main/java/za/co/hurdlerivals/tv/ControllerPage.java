@@ -21,20 +21,23 @@ final class ControllerPage {
  </style></head><body>
  <div class="subtitle">THE CHAMPIONSHIP RACE</div><h1>HURDLE RIVALS</h1>
  <div class="top"><label for="player">RUNNER</label><select id="player"><option value="1">PLAYER 1 · JOHN</option><option value="2">PLAYER 2 · MARY</option></select></div>
- <p id="status">Connecting to TV...</p>
+ <label for="name" class="subtitle">YOUR NAME</label><input id="name" maxlength="20" placeholder="Enter your name" autocomplete="off" style="width:min(90%,340px);display:block;margin:8px auto;padding:12px;background:#142c46;border:2px solid #facc15;border-radius:12px;color:white;font-size:18px;font-weight:800;text-align:center"/><p id="status">Connecting to TV...</p>
  <main><button data-key="left">◀ LEFT</button><button data-key="right">RIGHT ▶</button><button data-key="jump" class="wide">▲ JUMP</button><button data-key="push">PUSH</button><button data-key="surge">⚡ BOOST</button></main>
  <p class="hint">Keep this screen open while racing. Both phones must be on the same Wi-Fi as the TV.</p>
  <script src="/controller.js"></script></body></html>
  """;
  static final String SCRIPT = """
  const keys={left:false,right:false,jump:false,push:false,surge:false};
+ const nameInput=document.querySelector('#name');
+ nameInput.value=localStorage.getItem('hurdle-player-name')||'';
+ nameInput.addEventListener('input',()=>localStorage.setItem('hurdle-player-name',nameInput.value));
  document.querySelectorAll('[data-key]').forEach(button=>{
   const key=button.dataset.key;
   const set=(v)=>{keys[key]=v;button.classList.toggle('active',v)};
   button.addEventListener('pointerdown',e=>{e.preventDefault();button.setPointerCapture(e.pointerId);set(true)});
   for(const event of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(event,()=>set(false));
  });
- setInterval(()=>fetch('/input?player='+document.querySelector('#player').value,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(keys),cache:'no-store'}).then(()=>document.querySelector('#status').textContent='Connected to TV').catch(()=>document.querySelector('#status').textContent='Connection lost'),70);
+ setInterval(()=>fetch('/input?player='+document.querySelector('#player').value,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...keys,name:nameInput.value.trim().slice(0,20)}),cache:'no-store'}).then(()=>document.querySelector('#status').textContent='Connected to TV').catch(()=>document.querySelector('#status').textContent='Connection lost'),70);
  document.addEventListener('visibilitychange',()=>{if(document.hidden)Object.keys(keys).forEach(k=>keys[k]=false)});
  """;
 }
