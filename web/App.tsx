@@ -118,6 +118,7 @@ export default function App() {
     try {const data=JSON.parse(localStorage.getItem('hurdle-rivals-tv-leaderboard')||'[]'); return Array.isArray(data)?data:[];} catch {return [];}
   });
   const [showLeaderboard, setShowLeaderboard] = useState(false);
+  const [hud, setHud] = useState<RaceHudSnapshot>(DEFAULT_HUD);
   const [phoneNames, setPhoneNames] = useState(['Player 1','Player 2']);
   const recordedRunRef = useRef(-1);
   useEffect(() => {
@@ -153,7 +154,6 @@ export default function App() {
   const assistOnRef = useRef(assistOn);
   assistOnRef.current = assistOn;
 
-  const [hud, setHud] = useState<RaceHudSnapshot>(DEFAULT_HUD);
   const [showDesktopHint, setShowDesktopHint] = useState(true);
 
   // Reset touch state whenever game status, visibility, or pause menu changes
