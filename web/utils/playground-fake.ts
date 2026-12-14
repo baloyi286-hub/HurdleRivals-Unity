@@ -305,7 +305,7 @@ export class FakePlaygroundSDK {
     });
 
     const title = document.createElement('h2');
-    title.innerText = '🏆 Global Leaderboard';
+    title.innerText = '🏆 Race Leaderboard';
     Object.assign(title.style, {
       margin: '0 0 8px 0',
       fontSize: '24px',
@@ -319,7 +319,7 @@ export class FakePlaygroundSDK {
     card.appendChild(title);
 
     const subtitle = document.createElement('p');
-    subtitle.innerText = 'Playground SDK - Local Simulation';
+    subtitle.innerText = 'Race results';
     Object.assign(subtitle.style, {
       margin: '0 0 24px 0',
       fontSize: '11px',
@@ -349,7 +349,7 @@ export class FakePlaygroundSDK {
       else if (idx === 1) rankLabel = `🥈 2`;
       else if (idx === 2) rankLabel = `🥉 3`;
 
-      let displayName = p.displayName;
+      let displayName = p.playerId === this.myPlayerId ? ((window as any).__HURDLE_PLAYER_NAME__ || p.displayName) : p.displayName;
       if (displayName.includes('Waiting')) {
         displayName =
           p.playerId === 'player-1' ? 'Player 1 (Host)' : 'Player 2 (Guest)';
@@ -375,7 +375,7 @@ export class FakePlaygroundSDK {
       {name: 'Speedrunner_99', scoreOffset: -400},
     ];
 
-    mockGlobal.forEach((mock) => {
+    [].concat(mockGlobal.slice(0, 0) as any).forEach((mock: any) => {
       const rank = leaderboardData.length + 1;
       let rankLabel = `${rank}`;
       if (rank === 2) rankLabel = `🥈 2`;
@@ -462,6 +462,13 @@ export class FakePlaygroundSDK {
 
     overlay.appendChild(card);
     document.body.appendChild(overlay);
+    closeBtn.focus();
+    const onRemoteKey = (event: KeyboardEvent) => {
+      if (['Enter','NumpadEnter','Escape','Backspace'].includes(event.key)) {
+        event.preventDefault(); event.stopImmediatePropagation(); overlay.remove(); window.removeEventListener('keydown', onRemoteKey, true);
+      }
+    };
+    window.addEventListener('keydown', onRemoteKey, true);
   }
 
   showLeaderboard(lobbyId?: string): void {
