@@ -113,6 +113,38 @@ export default function App() {
   const [selectedAthlete, setSelectedAthlete] = useState<AthleteId>('john');
   const [playerName, setPlayerName] = useState(() => localStorage.getItem('hurdle-rivals-player-name') ?? '');
   useEffect(() => { localStorage.setItem('hurdle-rivals-player-name', playerName); (window as any).__HURDLE_PLAYER_NAME__ = playerName.trim() || 'Player 1'; }, [playerName]);
+  type ScoreEntry = {name:string; score:number; date:string};
+  const [leaderboard, setLeaderboard] = useState<ScoreEntry[]>(() => {
+    try {const data=JSON.parse(localStorage.getItem('hurdle-rivals-tv-leaderboard')||'[]'); return Array.isArray(data)?data:[];} catch {return [];}
+  });
+  const [showLeaderboard, setShowLeaderboard] = useState(false);
+  const [phoneNames, setPhoneNames] = useState(['Player 1','Player 2']);
+  const recordedRunRef = useRef(-1);
+  useEffect(() => {
+    if (!multiplayer || !window.AndroidBridge) return;
+    const update=()=>{
+      try {
+        const snapshot=JSON.parse(window.AndroidBridge!.getControllerState());
+        setPhoneNames(prev=>[String(snapshot['1']?.name||prev[0]).slice(0,20),String(snapshot['2']?.name||prev[1]).slice(0,20)]);
+      } catch {}
+    };
+    update();const timer=window.setInterval(update,350);
+    return ()=>window.clearInterval(timer);
+  },[multiplayer]);
+  useEffect(() => {
+    if (!['LEVEL_COMPLETE','VICTORY','GAME_OVER'].includes(gameState.status) || recordedRunRef.current===gameKey) return;
+    recordedRunRef.current=gameKey;
+    const entries:ScoreEntry[] = multiplayer
+      ? [{name:phoneNames[0]||'Player 1',score:Math.max(0,Math.round(hud.playerScore)),date:new Date().toISOString()},
+         {name:phoneNames[1]||'Player 2',score:Math.max(0,Math.round(hud.rivalScore)),date:new Date().toISOString()}]
+      : [{name:playerName.trim()||(selectedAthlete==='john'?'John':'Mary'),score:Math.max(0,Math.round(gameState.score)),date:new Date().toISOString()}];
+    setLeaderboard(previous=>{
+      const next=[...previous,...entries].sort((a,b)=>b.score-a.score).slice(0,20);
+      localStorage.setItem('hurdle-rivals-tv-leaderboard',JSON.stringify(next));
+      return next;
+    });
+    setShowLeaderboard(true);
+  },[gameState.status,gameState.score,gameKey,multiplayer,phoneNames,playerName,selectedAthlete,hud.playerScore,hud.rivalScore]);
   const [isGameMenuOpen, setIsGameMenuOpen] = useState(false);
   const [isHowToPlayOpen, setIsHowToPlayOpen] = useState(false);
   const [sfxMuted, setSfxMuted] = useState(false);
@@ -195,7 +227,7 @@ export default function App() {
       const keys = ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter',' ','NumpadEnter'];
       if (!keys.includes(event.key)) return;
       // During active gameplay, leave directional controls with the racer unless a menu is open.
-      if (gameState.status === 'PLAYING' && !isGameMenuOpen && !isHowToPlayOpen) return;
+      if (gameState.status === 'PLAYING' && !isGameMenuOpen && !isHowToPlayOpen && !showLeaderboard) return;
       if (document.activeElement instanceof HTMLInputElement && !['ArrowDown','ArrowUp','Enter','NumpadEnter'].includes(event.key)) return;
       const buttons = Array.from(document.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)'))
         .filter(b => {const r=b.getBoundingClientRect(); const st=getComputedStyle(b); return r.width>0 && r.height>0 && st.visibility!=='hidden' && st.display!=='none';});
@@ -223,7 +255,7 @@ export default function App() {
     };
     window.addEventListener('keydown',handler,true);
     return ()=>{window.clearTimeout(timer);window.removeEventListener('keydown',handler,true);};
-  },[gameState.status,isGameMenuOpen,isHowToPlayOpen,multiplayer]);
+  },[gameState.status,isGameMenuOpen,isHowToPlayOpen,multiplayer,showLeaderboard]);
 
   // --- Game Init / Run Control ---
   const startRun = useCallback(
@@ -323,8 +355,8 @@ export default function App() {
     !isGameMenuOpen &&
     !isHowToPlayOpen;
 
-  const playerDisplayName = playerName.trim() || (selectedAthlete === 'john' ? 'JOHN' : 'MARY');
-  const rivalDisplayName = selectedAthlete === 'john' ? 'MARY' : 'JOHN';
+  const playerDisplayName = multiplayer ? phoneNames[0] : (playerName.trim() || (selectedAthlete === 'john' ? 'JOHN' : 'MARY'));
+  const rivalDisplayName = multiplayer ? phoneNames[1] : (selectedAthlete === 'john' ? 'MARY' : 'JOHN');
   const currentHeat =
     HEATS[Math.min(TOTAL_LEVELS, Math.max(1, gameState.level)) - 1];
 
@@ -472,7 +504,7 @@ export default function App() {
           onHudUpdate={setHud}
         />
 
-        {multiplayer && gameState.status === 'PLAYING' && <div className="absolute inset-x-0 top-2 z-20 pointer-events-none flex justify-around font-black text-xl"><span className="bg-sky-700/85 px-4 rounded-xl">JOHN · P1</span><span className="bg-orange-600/85 px-4 rounded-xl">MARY · P2</span></div>}
+        {multiplayer && gameState.status === 'PLAYING' && <div className="absolute inset-x-0 top-2 z-20 pointer-events-none flex justify-around font-black text-xl"><span className="bg-sky-700/85 px-4 rounded-xl">{phoneNames[0]} · P1</span><span className="bg-orange-600/85 px-4 rounded-xl">{phoneNames[1]} · P2</span></div>}
         {multiplayer && <div className="absolute left-1/2 top-0 bottom-0 w-1 bg-white/80 z-10 pointer-events-none" />}
         {/* Vertical Colored Power Meter (docked safely at top-right BELOW header & ABOVE touch cluster) */}
         {gameState.status === 'PLAYING' && (
@@ -665,6 +697,7 @@ export default function App() {
             </div>
 
             )}
+            <button type="button" onClick={() => setShowLeaderboard(true)} className="w-full py-2 rounded-lg border-2 border-yellow-400 bg-slate-800 text-yellow-300 font-black">🏆 LEADERBOARD</button>
             {/* Primary CTA above secondary How to Play */}
             <div className="w-full grid grid-cols-1 [@media(max-height:450px)]:grid-cols-2 gap-2">
               <button
@@ -937,6 +970,22 @@ export default function App() {
             </div>
           </div>
         </MenuOverlay>
+      )}
+      {showLeaderboard && (
+        <div role="dialog" aria-label="Leaderboard" className="fixed inset-0 z-[100] bg-slate-950/95 flex items-center justify-center p-4">
+          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl border-4 border-yellow-400 bg-slate-900 p-5 flex flex-col gap-3">
+            <h2 className="text-center text-3xl font-black text-yellow-400">🏆 LEADERBOARD</h2>
+            <p className="text-center text-xs text-sky-200">Top scores saved on this TV</p>
+            {leaderboard.length===0 ? <p className="text-center py-6 text-slate-300">No scores yet. Finish a race to join the leaderboard.</p> :
+              <div className="flex flex-col gap-2">{leaderboard.map((entry,i)=>(
+                <div key={i} className="flex justify-between items-center bg-slate-800 border border-slate-600 rounded-lg px-3 py-2">
+                  <span className="font-bold text-white truncate">{i+1}. {entry.name}</span>
+                  <span className="font-black text-yellow-300 ml-3">{entry.score.toLocaleString()} pts</span>
+                </div>
+              ))}</div>}
+            <button type="button" autoFocus onClick={()=>setShowLeaderboard(false)} className="min-h-[48px] bg-amber-400 text-slate-950 rounded-xl font-black border-2 border-white">DISMISS LEADERBOARD</button>
+          </div>
+        </div>
       )}
     </div>
   );
