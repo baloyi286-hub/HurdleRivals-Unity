@@ -59,6 +59,9 @@ public final class ControllerServer extends Thread {
           JSONObject data=new JSONObject(new String(payload,0,read,StandardCharsets.UTF_8));
           JSONObject sanitized=new JSONObject();
           for(String key:new String[]{"left","right","jump","push","surge"}) sanitized.put(key,data.optBoolean(key,false));
+          String name=data.optString("name","").trim();
+          if(name.length()>20) name=name.substring(0,20);
+          sanitized.put("name",name.replaceAll("[\\\\p{Cntrl}]",""));
           inputs.put(player,sanitized);timestamps.put(player,System.currentTimeMillis());
         } catch(Exception ignored) {}
         body="OK";
