@@ -10,6 +10,7 @@ import {
   Zap,
 } from 'lucide-react';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
+import QRCode from 'qrcode';
 import {
   AthletePortrait,
   VerticalPowerMeter,
@@ -102,6 +103,13 @@ export default function App() {
 
   const [gameKey, setGameKey] = useState(0);
   const [multiplayer, setMultiplayer] = useState(false);
+  const [controllerQr, setControllerQr] = useState('');
+  const controllerUrl = window.AndroidBridge?.getControllerUrl() ?? '';
+  useEffect(() => {
+    if (!multiplayer || !controllerUrl || !controllerUrl.startsWith('http')) {setControllerQr(''); return;}
+    QRCode.toDataURL(controllerUrl, {width:220,margin:2,color:{dark:'#081c30',light:'#ffffff'}})
+      .then(setControllerQr).catch(() => setControllerQr(''));
+  }, [multiplayer,controllerUrl]);
   const [selectedAthlete, setSelectedAthlete] = useState<AthleteId>('john');
   const [playerName, setPlayerName] = useState(() => localStorage.getItem('hurdle-rivals-player-name') ?? '');
   useEffect(() => { localStorage.setItem('hurdle-rivals-player-name', playerName); (window as any).__HURDLE_PLAYER_NAME__ = playerName.trim() || 'Player 1'; }, [playerName]);
@@ -441,8 +449,8 @@ export default function App() {
 
       {gameState.status === 'START' && (
         <div className="z-30 flex justify-center items-center gap-3 py-2 bg-slate-950/85">
-          <button className={`px-5 py-2 rounded-lg font-black ${!multiplayer ? 'bg-amber-400 text-slate-950' : 'bg-slate-700'}`} onClick={() => setMultiplayer(false)}>1 PLAYER · VS AI</button>
-          <button className={`px-5 py-2 rounded-lg font-black ${multiplayer ? 'bg-amber-400 text-slate-950' : 'bg-slate-700'}`} onClick={() => setMultiplayer(true)}>2 PLAYERS · PHONES</button>
+          <button className={`px-5 py-2 rounded-lg font-black ${!multiplayer ? 'bg-amber-400 text-slate-950' : 'bg-slate-700'}`} onClick={() => setMultiplayer(false)}>SINGLE PLAYER</button>
+          <button className={`px-5 py-2 rounded-lg font-black ${multiplayer ? 'bg-amber-400 text-slate-950' : 'bg-slate-700'}`} onClick={() => setMultiplayer(true)}>MULTIPLAYER</button>
           {multiplayer && <span className="text-xs text-sky-200">Connect phones: {window.AndroidBridge?.getControllerUrl() ?? 'Android TV only'}</span>}
         </div>
       )}
@@ -606,6 +614,15 @@ export default function App() {
               onChange={e => setPlayerName(e.target.value)}
               placeholder="Enter your name" autoComplete="off"
               className="w-full rounded-lg border-2 border-sky-400 bg-slate-800 text-white px-3 py-2 font-bold focus:border-yellow-300 focus:outline-none" />
+            {multiplayer ? (
+              <div className="w-full flex flex-col items-center gap-2 rounded-xl border-2 border-cyan-400 bg-slate-800/80 p-3">
+                <span className="text-amber-300 font-black">CONNECT TWO PHONE CONTROLLERS</span>
+                {controllerQr ? <img src={controllerQr} alt="Scan to connect phone controllers" className="w-36 h-36 rounded-lg bg-white p-1" /> :
+                  <span className="text-rose-300 text-sm">Pairing QR unavailable. Run on Android TV with Wi-Fi enabled.</span>}
+                <span className="text-xs text-sky-200 text-center break-all">{controllerUrl}</span>
+                <span className="text-xs text-center">Scan on both phones, select Player 1 or Player 2 on each phone, then press Start Race.</span>
+              </div>
+            ) : (
             {/* Choose runner with the remote D-pad */}
             <div className="w-full grid grid-cols-2 gap-2">
               <button
@@ -647,6 +664,7 @@ export default function App() {
               </button>
             </div>
 
+            )}
             {/* Primary CTA above secondary How to Play */}
             <div className="w-full grid grid-cols-1 [@media(max-height:450px)]:grid-cols-2 gap-2">
               <button
