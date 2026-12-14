@@ -655,6 +655,7 @@ export default function App() {
                 <span className="text-xs text-center">Scan on both phones, select Player 1 or Player 2 on each phone, then press Start Race.</span>
               </div>
             ) : (
+            <> 
             {/* Choose runner with the remote D-pad */}
             <div className="w-full grid grid-cols-2 gap-2">
               <button
@@ -695,7 +696,7 @@ export default function App() {
                 <span>{selectedAthlete === 'mary' && playerName.trim() ? playerName.trim() : 'MARY'}</span>
               </button>
             </div>
-
+            </>
             )}
             <button type="button" onClick={() => setShowLeaderboard(true)} className="w-full py-2 rounded-lg border-2 border-yellow-400 bg-slate-800 text-yellow-300 font-black">🏆 LEADERBOARD</button>
             {/* Primary CTA above secondary How to Play */}
