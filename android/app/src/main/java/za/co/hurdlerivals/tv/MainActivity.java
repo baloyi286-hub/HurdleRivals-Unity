@@ -13,6 +13,11 @@ import android.webkit.WebResourceResponse;
 import androidx.webkit.WebViewAssetLoader;
 import android.view.View;
 import java.net.Inet4Address;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.LinkProperties;
+import android.net.LinkAddress;
+import android.content.Context;
 import java.net.NetworkInterface;
 import java.util.Collections;
 
@@ -54,10 +59,42 @@ public final class MainActivity extends Activity {
     web.loadUrl("https://appassets.androidplatform.net/assets/index.html");
   }
   private String ip() {
-    try {for (NetworkInterface net: Collections.list(NetworkInterface.getNetworkInterfaces()))
-      for (java.net.InetAddress addr: Collections.list(net.getInetAddresses()))
-        if (!addr.isLoopbackAddress() && addr instanceof Inet4Address && !addr.isLinkLocalAddress()) return addr.getHostAddress();
-    } catch(Exception ignored) {}
+    // Prefer the IP of Android's actual active network (Wi-Fi or Ethernet).
+    // Enumerating interfaces first can accidentally return Wi-Fi Direct's 192.168.49.1.
+    try {
+      ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+      Network active = cm.getActiveNetwork();
+      if (active != null) {
+        LinkProperties links = cm.getLinkProperties(active);
+        if (links != null) {
+          for (LinkAddress link : links.getLinkAddresses()) {
+            java.net.InetAddress addr = link.getAddress();
+            if (addr instanceof Inet4Address && !addr.isLoopbackAddress()
+                && !addr.isLinkLocalAddress() && !addr.getHostAddress().startsWith("192.168.49.")) {
+              Log.i("HurdleRivalsWeb", "Controller active network IP: " + addr.getHostAddress());
+              return addr.getHostAddress();
+            }
+          }
+        }
+      }
+    } catch (Exception e) { Log.w("HurdleRivalsWeb", "Active network lookup failed", e); }
+    // Fallback to real LAN interfaces only, never p2p, virtual or VPN addresses.
+    try {
+      for (NetworkInterface net : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+        String name = net.getName().toLowerCase(java.util.Locale.ROOT);
+        if (!net.isUp() || net.isLoopback() || net.isVirtual() ||
+            name.startsWith("p2p") || name.startsWith("lo") || name.startsWith("tun") ||
+            name.startsWith("dummy") || name.startsWith("rmnet")) continue;
+        for (java.net.InetAddress addr : Collections.list(net.getInetAddresses())) {
+          if (addr instanceof Inet4Address && !addr.isLoopbackAddress()
+              && !addr.isLinkLocalAddress() && !addr.getHostAddress().startsWith("192.168.49.")) {
+            Log.i("HurdleRivalsWeb", "Controller fallback IP: " + addr.getHostAddress());
+            return addr.getHostAddress();
+          }
+        }
+      }
+    } catch (Exception e) { Log.w("HurdleRivalsWeb", "LAN lookup failed", e); }
+    Log.w("HurdleRivalsWeb", "No reachable LAN address for controller pairing");
     return "TV-IP";
   }
   @Override public void onBackPressed() {web.evaluateJavascript("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true}))", null);}
