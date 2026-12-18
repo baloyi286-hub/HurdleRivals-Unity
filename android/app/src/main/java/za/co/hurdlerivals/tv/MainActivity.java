@@ -54,6 +54,7 @@ public final class MainActivity extends Activity {
     });
     web.addJavascriptInterface(new Object() {
       @JavascriptInterface public String getControllerState() {return server.snapshot();}
+      @JavascriptInterface public void setRaceInputMode(boolean enabled) {raceInputMode = enabled;}
       @JavascriptInterface public String getControllerUrl() {return "http://" + ip() + ":8765";}
     }, "AndroidBridge");
     setContentView(web);
@@ -129,6 +130,6 @@ public final class MainActivity extends Activity {
     if (raceInputMode && sendRaceBoost(event, false)) return true;
     return super.onKeyUp(keyCode, event);
   }
-  @Override public void onBackPressed() {web.evaluateJavascript("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true}))", null);}
+  @Override public void onBackPressed() {web.evaluateJavascript("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true}));window.dispatchEvent(new KeyboardEvent('keyup',{key:'Escape',code:'Escape',bubbles:true}))", null);}
   @Override protected void onDestroy() {server.shutdown(); web.destroy(); super.onDestroy();}
 }
