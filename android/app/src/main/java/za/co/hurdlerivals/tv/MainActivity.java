@@ -12,6 +12,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import androidx.webkit.WebViewAssetLoader;
 import android.view.View;
+import android.view.KeyEvent;
 import java.net.Inet4Address;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -96,6 +97,37 @@ public final class MainActivity extends Activity {
     } catch (Exception e) { Log.w("HurdleRivalsWeb", "LAN lookup failed", e); }
     Log.w("HurdleRivalsWeb", "No reachable LAN address for controller pairing");
     return "TV-IP";
+  }
+  // The remote's centre/OK button is a boost during active racing.
+  // Consume the native DPAD_CENTER click so Android WebView cannot click a focused Menu button.
+  private boolean sendRaceBoost(KeyEvent event, boolean down) {
+    int key = event.getKeyCode();
+    if (key != KeyEvent.KEYCODE_DPAD_CENTER && key != KeyEvent.KEYCODE_ENTER &&
+        key != KeyEvent.KEYCODE_NUMPAD_ENTER && key != KeyEvent.KEYCODE_BUTTON_A) return false;
+    if (web == null) return false;
+    String action = down ? "keydown" : "keyup";
+    web.evaluateJavascript(
+      "if(window.__HURDLE_RACING__){window.dispatchEvent(new KeyboardEvent('" + action +
+      "',{key:'Enter',code:'Enter',bubbles:true,cancelable:true}));}", null);
+    // Only consume on racing screens; JS flag is updated by React. Keep a cached
+    // native flag by reading it asynchronously for the next key event.
+    return raceInputMode;
+  }
+  private volatile boolean raceInputMode = false;
+  private void refreshRaceInputMode() {
+    if (web == null) return;
+    web.evaluateJavascript("String(Boolean(window.__HURDLE_RACING__))",
+      result -> raceInputMode = "\"true\"".equals(result));
+  }
+  @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+    refreshRaceInputMode();
+    if (raceInputMode && sendRaceBoost(event, true)) return true;
+    return super.onKeyDown(keyCode, event);
+  }
+  @Override public boolean onKeyUp(int keyCode, KeyEvent event) {
+    refreshRaceInputMode();
+    if (raceInputMode && sendRaceBoost(event, false)) return true;
+    return super.onKeyUp(keyCode, event);
   }
   @Override public void onBackPressed() {web.evaluateJavascript("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true}))", null);}
   @Override protected void onDestroy() {server.shutdown(); web.destroy(); super.onDestroy();}
