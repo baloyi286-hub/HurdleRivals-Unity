@@ -1,0 +1,42 @@
+name: Android Mobile - Hurdle Rivals Test APK
+on:
+  push:
+    branches: [feature/mobile-android-web]
+    paths:
+      - 'web/**'
+      - 'android/**'
+      - '.github/workflows/android-mobile.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-mobile-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build original mobile web game
+        working-directory: web
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+      - name: Copy game into Android app assets
+        run: |
+          mkdir -p android/app/src/main/assets
+          cp -r web/dist/. android/app/src/main/assets/
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Build mobile test APK
+        working-directory: android
+        run: gradle --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HurdleRivals-Android-Mobile-Test-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
