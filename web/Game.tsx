@@ -1435,7 +1435,8 @@ export function Game({
             onCreated={({gl}) => {
               const canvas = gl.domElement;
               console.info('[HurdleRivals] Main renderer ready', canvas.width, canvas.height, gl.capabilities.isWebGL2, 'DPR', gl.getPixelRatio());
-              if (isAndroidTv) {
+              {
+                // Same GPU canvas attachment issue can occur in iOS Safari and Android Chrome.
                 const wrapper = containerRef.current;
                 const canvases = Array.from(document.querySelectorAll('canvas'));
                 console.info('[HurdleRivals] Canvas DOM before repair', JSON.stringify({
@@ -1446,12 +1447,12 @@ export function Game({
                   canvasMatchesDom:canvases.includes(canvas),
                   wrapperRect:wrapper?.getBoundingClientRect().toJSON() ?? null,
                 }));
-                if (wrapper && !canvas.isConnected) {
+                if (wrapper && (!canvas.isConnected || canvas.getBoundingClientRect().width === 0 || canvas.getBoundingClientRect().height === 0)) {
                   // React Three Fiber may initialize its renderer with a detached
                   // canvas on Android WebView. Mount that exact GPU-backed canvas.
                   canvas.style.cssText = 'display:block;position:absolute;inset:0;width:100%;height:100%;';
                   wrapper.style.position = 'relative';
-                  wrapper.appendChild(canvas);
+                  if (!canvas.isConnected) wrapper.appendChild(canvas);
                   console.info('[HurdleRivals] Reattached GPU canvas', JSON.stringify({
                     connected:canvas.isConnected,
                     rect:canvas.getBoundingClientRect().toJSON(),
@@ -1481,7 +1482,7 @@ export function Game({
                 console.info('[HurdleRivals] WebGL context restored');
               });
             }}
-            dpr={isAndroidTv ? 2 : [1, 1.25]}
+            dpr={isAndroidTv ? 2 : [1, 1.5]}
             camera={INITIAL_CAMERA_CONFIG}
             gl={createGlRenderer}>
             <Suspense fallback={null}>
