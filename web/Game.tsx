@@ -1126,8 +1126,9 @@ function RaceScene({
       }
     }
 
-    const camDist = getConfig('cameraZ') * portraitScale;
-    const camHeight = getConfig('cameraY') * (aspect < 1 ? 1.15 : 1.0);
+    const compactMobileView = !('AndroidBridge' in window) && window.matchMedia('(pointer: coarse)').matches;
+    const camDist = getConfig('cameraZ') * portraitScale * (compactMobileView ? 0.79 : 1);
+    const camHeight = getConfig('cameraY') * (aspect < 1 ? 1.15 : 1.0) * (compactMobileView ? 0.85 : 1);
 
     // Center camera slightly toward track midline so curved upcoming hurdles & rival stay visible
     const camCenterLat = p.lat * 0.62;
@@ -1148,7 +1149,7 @@ function RaceScene({
 
     camera.position.lerp(_camDesired, Math.min(1, dt * 8.5));
     // Look ahead down the curved track so runner sits prominently in lower-middle of screen
-    sampleTrack(p.s + 11, p.lat * 0.45, _rivalSample);
+    sampleTrack(p.s + (compactMobileView ? 8.5 : 11), p.lat * 0.45, _rivalSample);
     _camLookAt.set(_rivalSample.x, 1.45 + p.y * 0.25, _rivalSample.z);
     camera.lookAt(_camLookAt);
     if (multiplayer && rivalCameraRef.current) {
@@ -1223,10 +1224,6 @@ function RaceScene({
 
   return (
     <group>
-      {/* Daytime Cerulean Sky & Atmospheric Horizon Fog */}
-      <color attach="background" args={[getConfig('backgroundColor')]} />
-      <fog attach="fog" args={['#a7dcff', 75, 225]} />
-
       {/* Full 3D Cartoon Athletics Stadium */}
       <StadiumEnvironment
         raceLength={raceLength}
@@ -1489,6 +1486,9 @@ export function Game({
             camera={INITIAL_CAMERA_CONFIG}
             gl={createGlRenderer}>
             <Suspense fallback={null}>
+              {/* Attach background and fog to the actual Three.js scene, not a nested Group. */}
+              <color attach="background" args={[getConfig('backgroundColor')]} />
+              <fog attach="fog" args={['#a7dcff', 75, 225]} />
               {/* Physically-scaled Bright Daytime Stadium Lighting Rig */}
               <ambientLight
                 color={getConfig('ambientColor')}

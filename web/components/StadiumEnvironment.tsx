@@ -67,8 +67,10 @@ function buildOvalRibbonGeometry(
       const b = a + 1;
       const c = a + 2;
       const d = a + 3;
-      indices.push(a, c, b);
-      indices.push(b, c, d);
+      // Forward tangent crossed with outward width points down; reverse
+      // the winding so the top of the track/apron faces the chase camera.
+      indices.push(a, b, c);
+      indices.push(b, d, c);
     }
   }
 
@@ -496,7 +498,7 @@ export const StadiumEnvironment = React.memo(function StadiumEnvironment({
     () =>
       makeCanvasTexture(
         (ctx, w, h) => {
-          ctx.fillStyle = '#ea5a26';
+          ctx.fillStyle = '#e4542c';
           ctx.fillRect(0, 0, w, h);
 
           // Subtle rubberized athletics track grain
