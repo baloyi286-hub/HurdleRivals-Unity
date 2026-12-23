@@ -13,7 +13,7 @@ import React, {
   useState,
 } from 'react';
 import * as THREE from 'three';
-import {AthleteCharacter} from './components/AthleteCharacter';
+import {RiggedAthleteCharacter} from './components/RiggedAthleteCharacter';
 import {
   HurdleField,
   generateHeatHurdles,
@@ -1269,18 +1269,20 @@ function RaceScene({
       </mesh>
 
       {/* Playable Cartoon Athlete (John or Mary) */}
-      <AthleteCharacter
+      <RiggedAthleteCharacter
         ref={playerGroupRef}
         athlete={selectedAthlete}
         animRef={playerAnimRef}
+        paused={isPaused && gameState.status === 'PLAYING'}
         isPlayer
       />
 
       {/* AI Rival Cartoon Athlete */}
-      <AthleteCharacter
+      <RiggedAthleteCharacter
         ref={rivalGroupRef}
         athlete={rivalAthlete}
         animRef={rivalAnimRef}
+        paused={isPaused && gameState.status === 'PLAYING'}
         isPlayer={false}
       />
 
@@ -1387,6 +1389,7 @@ export function Game({
   // Android TV WebView has limited GPU bandwidth and can show an empty scene
   // when the multisampled post-processing framebuffer fails.
   const isAndroidTv = typeof window !== 'undefined' && 'AndroidBridge' in window;
+  const isMobileWeb = typeof window !== 'undefined' && !isAndroidTv && (window.matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
 
   const isPaused =
     gameState.status !== 'PLAYING' || isGameMenuOpen || isHowToPlayOpen;
@@ -1482,7 +1485,7 @@ export function Game({
                 console.info('[HurdleRivals] WebGL context restored');
               });
             }}
-            dpr={isAndroidTv ? 2 : [1, 1.5]}
+            dpr={isAndroidTv ? 2 : isMobileWeb ? [1, 1.25] : [1, 1.5]}
             camera={INITIAL_CAMERA_CONFIG}
             gl={createGlRenderer}>
             <Suspense fallback={null}>
@@ -1520,7 +1523,7 @@ export function Game({
                 />
               </Physics>
 
-              {!multiplayer && !isAndroidTv && <EffectComposer multisampling={4}>
+              {!multiplayer && !isAndroidTv && !isMobileWeb && <EffectComposer multisampling={4}>
                 <Bloom
                   luminanceThreshold={1.15}
                   luminanceSmoothing={0.85}
