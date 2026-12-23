@@ -44,6 +44,7 @@ export type AthleteAnimState =
   | 'run'
   | 'jump'
   | 'hurdle'
+  | 'roll'
   | 'land'
   | 'push'
   | 'pushed'

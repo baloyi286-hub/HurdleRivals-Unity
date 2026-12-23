@@ -2,6 +2,14 @@ import './styles.css';
 import './controllerBridge';
 import {createRoot} from 'react-dom/client';
 import App from './App';
+import CareerApp from './career/CareerApp';
+import React,{useState} from 'react';
+
+function MobileEntry(){
+  const native='AndroidBridge' in window;
+  const [legacy,setLegacy]=useState(native||new URLSearchParams(window.location.search).has('legacy'));
+  return legacy?<App initialMultiplayer={!native} onCareer={native?undefined:()=>setLegacy(false)}/>:<CareerApp onMultiplayer={()=>setLegacy(true)}/>;
+}
 
 // Self-contained in immutable index.tsx so LLM edits to input.ts cannot break
 // entrypoint imports or drop protection for @react-three/drei PointerLockControls.
@@ -52,6 +60,6 @@ root.render(
       height: '100vh',
       overflow: 'hidden',
     }}>
-    <App />
+    <MobileEntry />
   </div>,
 );

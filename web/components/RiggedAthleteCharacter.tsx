@@ -5,6 +5,7 @@ import {GLTFLoader, type GLTF} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {clone} from 'three/examples/jsm/utils/SkeletonUtils.js';
 import {getConfig} from '../constants';
 import type {AthleteId, RunnerAnimData} from '../types';
+import type {Outfit} from '../career/progression';
 import {AthleteCharacter, type AthleteCharacterProps} from './AthleteCharacter';
 
 // The existing runner group continues to own the track position, facing and
@@ -26,7 +27,7 @@ function loadRunner(athlete: AthleteId): Promise<GLTF> {
 }
 
 type Clip = 'Idle' | 'Crouch' | 'Run' | 'Jump' | 'Land' | 'PushLeft' |
-  'PushRight' | 'Stumble' | 'Fall' | 'Getup' | 'Victory' | 'Defeat';
+  'PushRight' | 'Roll' | 'Stumble' | 'Fall' | 'Getup' | 'Victory' | 'Defeat';
 
 function selectClip(data: RunnerAnimData): Clip {
   switch (data.animState) {
@@ -36,6 +37,7 @@ function selectClip(data: RunnerAnimData): Clip {
     case 'jump':
     case 'hurdle': return 'Jump';
     case 'land': return 'Land';
+    case 'roll': return 'Roll';
     case 'push': return data.pushDir >= 0 ? 'PushRight' : 'PushLeft';
     case 'pushed':
     case 'stumble': return 'Stumble';
@@ -48,11 +50,12 @@ function selectClip(data: RunnerAnimData): Clip {
 }
 const cyclic: ReadonlySet<Clip> = new Set(['Idle','Crouch','Run','Victory','Defeat']);
 
-function AnimatedModel({gltf, animRef, castShadow = true, paused = false}: {
+function AnimatedModel({gltf, animRef, castShadow = true, paused = false, outfit}: {
   gltf: GLTF;
   animRef: React.MutableRefObject<RunnerAnimData>;
   castShadow?: boolean;
   paused?: boolean;
+  outfit?: Partial<Outfit>;
 }) {
   const lean = useRef<THREE.Group>(null);
   const aura = useRef<THREE.Mesh>(null);
@@ -61,18 +64,26 @@ function AnimatedModel({gltf, animRef, castShadow = true, paused = false}: {
     const scene = clone(gltf.scene);
     scene.rotation.y = Math.PI; // GLB +Z, original gameplay heading -Z.
     scene.scale.setScalar(1.10);
+    const customMaterials: any[] = [];
+    const recolor = (original: any) => {
+      const name=String(original.name ?? '');
+      const color = name.startsWith('Skin |') ? outfit?.skin : /Rich chestnut|Midnight indigo/.test(name) ? outfit?.hair : name.startsWith('Training top |') ? outfit?.shirt : name.startsWith('Legwear |') ? outfit?.pants : name==='Shoe upper' ? outfit?.shoes : undefined;
+      if (!color || !original.color) return original;
+      const material=original.clone();material.color.set(color);customMaterials.push(material);return material;
+    };
     scene.traverse((object) => {
       if (object instanceof THREE.Mesh) {
         object.castShadow = castShadow;
         object.receiveShadow = false;
+        if (outfit) object.material = Array.isArray(object.material) ? object.material.map(recolor) : recolor(object.material);
         // Bind-pose bounds are unreliable for extreme animated poses on skinned meshes.
         if (object instanceof THREE.SkinnedMesh) object.frustumCulled = false;
       }
     });
     const mixer = new THREE.AnimationMixer(scene);
     const actions = new Map(gltf.animations.map((clip) => [clip.name, mixer.clipAction(clip)]));
-    return {scene, mixer, actions};
-  }, [gltf, castShadow]);
+    return {scene, mixer, actions, customMaterials};
+  }, [gltf, castShadow, outfit]);
   const active = useRef<{name: Clip; action: ReturnType<typeof THREE.AnimationMixer.prototype.clipAction>} | null>(null);
 
   useEffect(() => {
@@ -80,6 +91,7 @@ function AnimatedModel({gltf, animRef, castShadow = true, paused = false}: {
     return () => {
       model.mixer.stopAllAction();
       model.mixer.uncacheRoot(model.scene);
+      model.customMaterials.forEach(material=>material.dispose());
     };
   }, [model]);
 
@@ -113,7 +125,7 @@ function AnimatedModel({gltf, animRef, castShadow = true, paused = false}: {
       action.paused = true;
       action.time = action.getClip().duration * progress;
     } else {
-      const realDuration = name === 'Land' ? 0.14 : name === 'PushLeft' || name === 'PushRight' ? 0.26 :
+      const realDuration = name === 'Roll' ? 0.72 : name === 'Land' ? 0.14 : name === 'PushLeft' || name === 'PushRight' ? 0.26 :
         name === 'Stumble' ? (data.animState === 'pushed' ? 0.22 : 0.72) :
         name === 'Fall' ? 0.44 : name === 'Getup' ? 0.39 : null;
       action.setEffectiveTimeScale(realDuration ? action.getClip().duration / realDuration : 1);
@@ -140,8 +152,8 @@ function AnimatedModel({gltf, animRef, castShadow = true, paused = false}: {
   );
 }
 
-export const RiggedAthleteCharacter = forwardRef<THREE.Group, AthleteCharacterProps & {paused?: boolean}>(
-  function RiggedAthleteCharacter({athlete, animRef, castShadow, isPlayer, paused}, ref) {
+export const RiggedAthleteCharacter = forwardRef<THREE.Group, AthleteCharacterProps & {paused?: boolean; outfit?: Partial<Outfit>}>(
+  function RiggedAthleteCharacter({athlete, animRef, castShadow, isPlayer, paused, outfit}, ref) {
     const [asset, setAsset] = useState<{athlete: AthleteId; gltf: GLTF} | null>(null);
     useEffect(() => {
       let cancelled = false;
@@ -160,7 +172,7 @@ export const RiggedAthleteCharacter = forwardRef<THREE.Group, AthleteCharacterPr
     return (
       <group ref={ref}>
         {asset?.athlete === athlete ? (
-          <AnimatedModel key={athlete} gltf={asset.gltf} animRef={animRef} castShadow={castShadow} paused={paused} />
+          <AnimatedModel key={athlete} gltf={asset.gltf} animRef={animRef} castShadow={castShadow} paused={paused} outfit={outfit} />
         ) : (
           <AthleteCharacter athlete={athlete} animRef={animRef} castShadow={castShadow} isPlayer={isPlayer} />
         )}

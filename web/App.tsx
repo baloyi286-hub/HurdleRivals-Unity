@@ -66,7 +66,7 @@ const DEFAULT_HUD: RaceHudSnapshot = {
   rivalStatusTag: '',
 };
 
-export default function App() {
+export default function App({initialMultiplayer=false,onCareer}:{initialMultiplayer?:boolean;onCareer?:()=>void}={}) {
   // --- PLAYGROUND SDK INTEGRATION ---
   const {sdk, isReady} = usePlayground();
   const isMobile = useIsMobile();
@@ -102,7 +102,7 @@ export default function App() {
   gameStateRef.current = gameState;
 
   const [gameKey, setGameKey] = useState(0);
-  const [multiplayer, setMultiplayer] = useState(false);
+  const [multiplayer, setMultiplayer] = useState(initialMultiplayer);
   const [controllerQr, setControllerQr] = useState('');
   const controllerUrl = window.AndroidBridge?.getControllerUrl() ?? '';
   useEffect(() => {
@@ -644,7 +644,7 @@ export default function App() {
             </p>
 
             <div className="w-full grid grid-cols-2 gap-2 shrink-0">
-              <button type="button" onClick={() => setMultiplayer(false)} className={`min-h-[42px] rounded-xl border-2 font-black text-sm ${!multiplayer?'bg-amber-400 border-white text-slate-950':'bg-slate-800 border-slate-500 text-white'}`}>SINGLE PLAYER</button>
+              <button type="button" onClick={() => onCareer ? onCareer() : setMultiplayer(false)} className={`min-h-[42px] rounded-xl border-2 font-black text-sm ${!multiplayer?'bg-amber-400 border-white text-slate-950':'bg-slate-800 border-slate-500 text-white'}`}>SINGLE PLAYER</button>
               <button type="button" onClick={() => setMultiplayer(true)} className={`min-h-[42px] rounded-xl border-2 font-black text-sm ${multiplayer?'bg-amber-400 border-white text-slate-950':'bg-slate-800 border-slate-500 text-white'}`}>MULTIPLAYER</button>
             </div>
             {!multiplayer && (
