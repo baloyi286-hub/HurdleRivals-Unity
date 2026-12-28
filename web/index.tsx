@@ -1,7 +1,16 @@
 import './styles.css';
 import './controllerBridge';
 import {createRoot} from 'react-dom/client';
-import App from './App';
+import CareerApp from './career/CareerApp';
+import React,{useState} from 'react';
+import TVMultiplayer from './career/TVMultiplayer';
+import {useTVFocus} from './TVFocus';
+
+function TVEntry(){
+  useTVFocus();
+  const [multiplayer,setMultiplayer]=useState(false);
+  return multiplayer?<TVMultiplayer onCareer={()=>setMultiplayer(false)}/>:<CareerApp onMultiplayer={()=>setMultiplayer(true)}/>;
+}
 
 // Self-contained in immutable index.tsx so LLM edits to input.ts cannot break
 // entrypoint imports or drop protection for @react-three/drei PointerLockControls.
@@ -52,6 +61,6 @@ root.render(
       height: '100vh',
       overflow: 'hidden',
     }}>
-    <App />
+    <TVEntry />
   </div>,
 );

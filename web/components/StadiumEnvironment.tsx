@@ -67,8 +67,10 @@ function buildOvalRibbonGeometry(
       const b = a + 1;
       const c = a + 2;
       const d = a + 3;
-      indices.push(a, c, b);
-      indices.push(b, c, d);
+      // Forward tangent crossed with outward width points down; reverse
+      // the winding so the top of the track/apron faces the chase camera.
+      indices.push(a, b, c);
+      indices.push(b, d, c);
     }
   }
 
@@ -486,17 +488,19 @@ export const StadiumEnvironment = React.memo(function StadiumEnvironment({
   raceLength,
   excitementRef,
   paused,
+  noPhysics = false,
 }: {
   raceLength: number;
   excitementRef: React.MutableRefObject<number>;
   paused: boolean;
+  noPhysics?: boolean;
 }) {
-  // Procedural Track Texture (vibrant terracotta orange + rubber speckles + 4 crisp white lane stripes)
+  // Procedural running surface: red rubber in career, original terracotta in legacy mode.
   const trackTex = useMemo(
     () =>
       makeCanvasTexture(
         (ctx, w, h) => {
-          ctx.fillStyle = '#ea5a26';
+          ctx.fillStyle = noPhysics ? '#b9212d' : '#e4542c';
           ctx.fillRect(0, 0, w, h);
 
           // Subtle rubberized athletics track grain
@@ -505,7 +509,7 @@ export const StadiumEnvironment = React.memo(function StadiumEnvironment({
             const x = rng() * w;
             const y = rng() * h;
             ctx.fillStyle =
-              rng() > 0.5 ? 'rgba(255,140,80,0.22)' : 'rgba(155,40,12,0.18)';
+              rng() > 0.5 ? (noPhysics ? 'rgba(255,130,130,0.20)' : 'rgba(255,140,80,0.22)') : (noPhysics ? 'rgba(100,12,27,0.18)' : 'rgba(155,40,12,0.18)');
             ctx.fillRect(x, y, 2, 2);
           }
 
@@ -532,7 +536,7 @@ export const StadiumEnvironment = React.memo(function StadiumEnvironment({
         1,
         1,
       ),
-    [],
+    [noPhysics],
   );
 
   // Striped stadium infield grass texture
@@ -741,9 +745,9 @@ export const StadiumEnvironment = React.memo(function StadiumEnvironment({
   return (
     <group>
       {/* Flat Rapier physics ground floor covering entire stadium (NO trimesh on curved track!) */}
-      <RigidBody type="fixed" friction={0.8}>
+      {!noPhysics && <RigidBody type="fixed" friction={0.8}>
         <CuboidCollider args={[180, 0.5, 180]} position={[0, -0.5, 0]} />
-      </RigidBody>
+      </RigidBody>}
 
       {/* Undulating outer green park ground & stadium infield grass */}
       <mesh geometry={outerParkGeo} receiveShadow>
@@ -768,7 +772,7 @@ export const StadiumEnvironment = React.memo(function StadiumEnvironment({
         <meshStandardMaterial color="#e2f8e4" roughness={0.85} />
       </mesh>
 
-      {/* Curved Orange 4-Lane Running Track */}
+      {/* Curved 4-Lane Running Track */}
       <mesh geometry={trackGeo} receiveShadow>
         <meshStandardMaterial map={trackTex} roughness={0.78} />
       </mesh>

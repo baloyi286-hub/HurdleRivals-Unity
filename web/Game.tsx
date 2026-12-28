@@ -13,7 +13,7 @@ import React, {
   useState,
 } from 'react';
 import * as THREE from 'three';
-import {AthleteCharacter} from './components/AthleteCharacter';
+import {RiggedAthleteCharacter} from './components/RiggedAthleteCharacter';
 import {
   HurdleField,
   generateHeatHurdles,
@@ -1126,8 +1126,9 @@ function RaceScene({
       }
     }
 
-    const camDist = getConfig('cameraZ') * portraitScale;
-    const camHeight = getConfig('cameraY') * (aspect < 1 ? 1.15 : 1.0);
+    const compactMobileView = !('AndroidBridge' in window) && window.matchMedia('(pointer: coarse)').matches;
+    const camDist = getConfig('cameraZ') * portraitScale * (compactMobileView ? 0.79 : 1);
+    const camHeight = getConfig('cameraY') * (aspect < 1 ? 1.15 : 1.0) * (compactMobileView ? 0.85 : 1);
 
     // Center camera slightly toward track midline so curved upcoming hurdles & rival stay visible
     const camCenterLat = p.lat * 0.62;
@@ -1148,7 +1149,7 @@ function RaceScene({
 
     camera.position.lerp(_camDesired, Math.min(1, dt * 8.5));
     // Look ahead down the curved track so runner sits prominently in lower-middle of screen
-    sampleTrack(p.s + 11, p.lat * 0.45, _rivalSample);
+    sampleTrack(p.s + (compactMobileView ? 8.5 : 11), p.lat * 0.45, _rivalSample);
     _camLookAt.set(_rivalSample.x, 1.45 + p.y * 0.25, _rivalSample.z);
     camera.lookAt(_camLookAt);
     if (multiplayer && rivalCameraRef.current) {
@@ -1223,10 +1224,6 @@ function RaceScene({
 
   return (
     <group>
-      {/* Daytime Cerulean Sky & Atmospheric Horizon Fog */}
-      <color attach="background" args={[getConfig('backgroundColor')]} />
-      <fog attach="fog" args={['#a7dcff', 75, 225]} />
-
       {/* Full 3D Cartoon Athletics Stadium */}
       <StadiumEnvironment
         raceLength={raceLength}
@@ -1269,18 +1266,20 @@ function RaceScene({
       </mesh>
 
       {/* Playable Cartoon Athlete (John or Mary) */}
-      <AthleteCharacter
+      <RiggedAthleteCharacter
         ref={playerGroupRef}
         athlete={selectedAthlete}
         animRef={playerAnimRef}
+        paused={isPaused && gameState.status === 'PLAYING'}
         isPlayer
       />
 
       {/* AI Rival Cartoon Athlete */}
-      <AthleteCharacter
+      <RiggedAthleteCharacter
         ref={rivalGroupRef}
         athlete={rivalAthlete}
         animRef={rivalAnimRef}
+        paused={isPaused && gameState.status === 'PLAYING'}
         isPlayer={false}
       />
 
@@ -1387,6 +1386,7 @@ export function Game({
   // Android TV WebView has limited GPU bandwidth and can show an empty scene
   // when the multisampled post-processing framebuffer fails.
   const isAndroidTv = typeof window !== 'undefined' && 'AndroidBridge' in window;
+  const isMobileWeb = typeof window !== 'undefined' && !isAndroidTv && (window.matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
 
   const isPaused =
     gameState.status !== 'PLAYING' || isGameMenuOpen || isHowToPlayOpen;
@@ -1435,7 +1435,8 @@ export function Game({
             onCreated={({gl}) => {
               const canvas = gl.domElement;
               console.info('[HurdleRivals] Main renderer ready', canvas.width, canvas.height, gl.capabilities.isWebGL2, 'DPR', gl.getPixelRatio());
-              if (isAndroidTv) {
+              {
+                // Same GPU canvas attachment issue can occur in iOS Safari and Android Chrome.
                 const wrapper = containerRef.current;
                 const canvases = Array.from(document.querySelectorAll('canvas'));
                 console.info('[HurdleRivals] Canvas DOM before repair', JSON.stringify({
@@ -1446,12 +1447,12 @@ export function Game({
                   canvasMatchesDom:canvases.includes(canvas),
                   wrapperRect:wrapper?.getBoundingClientRect().toJSON() ?? null,
                 }));
-                if (wrapper && !canvas.isConnected) {
+                if (wrapper && (!canvas.isConnected || canvas.getBoundingClientRect().width === 0 || canvas.getBoundingClientRect().height === 0)) {
                   // React Three Fiber may initialize its renderer with a detached
                   // canvas on Android WebView. Mount that exact GPU-backed canvas.
                   canvas.style.cssText = 'display:block;position:absolute;inset:0;width:100%;height:100%;';
                   wrapper.style.position = 'relative';
-                  wrapper.appendChild(canvas);
+                  if (!canvas.isConnected) wrapper.appendChild(canvas);
                   console.info('[HurdleRivals] Reattached GPU canvas', JSON.stringify({
                     connected:canvas.isConnected,
                     rect:canvas.getBoundingClientRect().toJSON(),
@@ -1481,10 +1482,13 @@ export function Game({
                 console.info('[HurdleRivals] WebGL context restored');
               });
             }}
-            dpr={isAndroidTv ? 2 : [1, 1.25]}
+            dpr={isAndroidTv ? 2 : isMobileWeb ? [1, 1.25] : [1, 1.5]}
             camera={INITIAL_CAMERA_CONFIG}
             gl={createGlRenderer}>
             <Suspense fallback={null}>
+              {/* Attach background and fog to the actual Three.js scene, not a nested Group. */}
+              <color attach="background" args={[getConfig('backgroundColor')]} />
+              <fog attach="fog" args={['#a7dcff', 75, 225]} />
               {/* Physically-scaled Bright Daytime Stadium Lighting Rig */}
               <ambientLight
                 color={getConfig('ambientColor')}
@@ -1519,7 +1523,7 @@ export function Game({
                 />
               </Physics>
 
-              {!multiplayer && !isAndroidTv && <EffectComposer multisampling={4}>
+              {!multiplayer && !isAndroidTv && !isMobileWeb && <EffectComposer multisampling={4}>
                 <Bloom
                   luminanceThreshold={1.15}
                   luminanceSmoothing={0.85}

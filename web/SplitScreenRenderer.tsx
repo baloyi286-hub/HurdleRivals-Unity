@@ -11,8 +11,8 @@ export function SplitScreenRenderer({rivalCameraRef}: {rivalCameraRef: MutableRe
     return () => { rivalCameraRef.current = null; };
   }, [rivalCameraRef]);
   useFrame(() => {
-    const w = gl.domElement.width;
-    const h = gl.domElement.height;
+    const w = size.width;
+    const h = size.height;
     const leftWidth = Math.floor(w / 2);
     const rightWidth = w - leftWidth;
     const rival = rivalCameraRef.current;
