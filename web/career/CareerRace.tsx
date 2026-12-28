@@ -7,6 +7,7 @@ import {StadiumEnvironment} from '../components/StadiumEnvironment';
 import {createTrackSample,sampleTrack,LANE_CENTERS} from '../trackMath';
 import {createRace,currentRank,nextObstacle,stepRace,type RaceState,type Action,type Runner} from './engine';
 import type {CareerSave,RaceResult} from './progression';
+import {createRaceGestures} from './gestures';
 
 export function repairCanvas(gl:any, wrapper:HTMLElement|null){
  const canvas=gl.domElement as HTMLCanvasElement;
@@ -112,6 +113,19 @@ export default function CareerRace({save,level,onDone,onExit}:{save:CareerSave;l
  const queue=useRef<Action[]>([]),canvas=useRef<HTMLDivElement>(null);
  const [paused,setPaused]=useState(false),[hud,setHud]=useState(()=>snapshot(race)),[confirmExit,setConfirmExit]=useState(false);
  const push=(a:Action)=>{if(!paused&&!race.done&&race.countdown<=0&&queue.current.length<12)queue.current.push(a);};
+ const active=!paused&&hud.countdown===0;
+ const inputRef=useRef({push,active});
+ inputRef.current={push,active};
+ const gestures=useMemo(()=>createRaceGestures(a=>{if(inputRef.current.active)inputRef.current.push(a);}),[race]);
+ useEffect(()=>{if(!active)gestures.reset();return ()=>gestures.reset();},[active,gestures]);
+ const gestureStart=(e:React.PointerEvent<HTMLDivElement>)=>{
+  if(!active||!e.isPrimary||e.button!==0||(e.target instanceof Element&&e.target.closest('button,input,a,[role="dialog"]')))return;
+  if(gestures.start(e.pointerId,e.clientX,e.clientY,performance.now())){
+   e.preventDefault();
+   try{e.currentTarget.setPointerCapture(e.pointerId);}catch{}
+  }
+ };
+
  useEffect(()=>{
   const map:Record<string,Action>={ArrowLeft:'left',a:'left',A:'left',ArrowRight:'right',d:'right',D:'right',ArrowUp:'jump',w:'jump',W:'jump',' ':'jump',ArrowDown:'roll',s:'roll',S:'roll',e:'push',E:'push',f:'throw',F:'throw',Shift:'boost'};
   const key=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();setPaused(v=>!v);return;}if(map[e.key]){e.preventDefault();if(!e.repeat)push(map[e.key]);}};
@@ -120,7 +134,13 @@ export default function CareerRace({save,level,onDone,onExit}:{save:CareerSave;l
  useEffect(()=>{const vis=()=>{if(document.hidden)setPaused(true);};document.addEventListener('visibilitychange',vis);return()=>document.removeEventListener('visibilitychange',vis);},[]);
  useEffect(()=>{if(paused)queue.current.length=0;},[paused]);
  const button=(action:Action,label:string,icon:React.ReactNode,extra='')=><button type="button" aria-label={label} className={'hr-control '+extra} onPointerDown={e=>{e.preventDefault();push(action);}} onClick={e=>{if(e.detail===0)push(action);}}>{icon}<span>{label}</span></button>;
- return <div className="hr-race">
+ return <div className={'hr-race'+(active?' hr-gestures-active':'')}
+  onPointerDown={gestureStart}
+  onPointerMove={e=>gestures.move(e.pointerId,e.clientX,e.clientY)}
+  onPointerUp={e=>gestures.end(e.pointerId,e.clientX,e.clientY,performance.now())}
+  onPointerCancel={e=>gestures.cancel(e.pointerId)}
+  onLostPointerCapture={e=>gestures.cancel(e.pointerId)}
+  onContextMenu={e=>{if(active&&!(e.target instanceof Element&&e.target.closest('button')))e.preventDefault();}}>
   <div className="hr-race-canvas" ref={canvas}>
    <RaceError onExit={onExit}><Canvas dpr={[1,1.2]} shadows={false} camera={{fov:58,near:.1,far:420,position:[44.8,3,41]}} gl={{antialias:false,powerPreference:'default',alpha:false}} onCreated={({gl})=>{repairCanvas(gl,canvas.current);gl.toneMapping=THREE.ACESFilmicToneMapping;gl.toneMappingExposure=1.1;}}>
     <color attach="background" args={['#8ad6ff']}/><fog attach="fog" args={['#b9e5ff',75,230]}/>
@@ -138,6 +158,6 @@ export default function CareerRace({save,level,onDone,onExit}:{save:CareerSave;l
   {hud.next&&hud.countdown===0&&<div className="hr-next-hazard">{hud.next} <b>{hud.nextDistance} m</b></div>}
   <div className="hr-power"><Zap size={14}/><div><i style={{width:hud.power+'%'}}/></div><b>{Math.floor(hud.power)}%</b></div>
   <div className="hr-race-controls"><div className="hr-steer">{button('left','Left',<ArrowLeft/>)}{button('right','Right',<ArrowRight/>)}</div><div className="hr-actions">{button('throw','Throw',<Target/>,hud.balls?'hr-active':'hr-muted')}{button('push','Push',<Hand/>)}{button('boost','Boost',<Zap/>,hud.power>=35?'hr-active':'hr-muted')}{button('roll','Roll',<RotateCw/>,'hr-roll')}{button('jump','Jump',<ArrowUp/>,'hr-jump')}</div></div>
-  {paused&&<div className="hr-overlay"><div className="hr-modal" role="dialog" aria-label="Race paused"><h2>{confirmExit?'Leave race?':'Race paused'}</h2><p>{confirmExit?'Progress and pickups in this race will be lost.':'Your race will continue from exactly where you stopped.'}</p>{confirmExit?<><button className="hr-primary" onClick={onExit}>Leave race</button><button className="hr-secondary" onClick={()=>setConfirmExit(false)}>Keep playing</button></>:<><button className="hr-primary" onClick={()=>setPaused(false)}><Play size={18}/> Resume</button><button className="hr-secondary" onClick={()=>setConfirmExit(true)}>Exit to career</button></>}</div></div>}
+  {paused&&<div className="hr-overlay"><div className="hr-modal" role="dialog" aria-label="Race paused"><h2>{confirmExit?'Leave race?':'Race paused'}</h2><p>{confirmExit?'Progress and pickups in this race will be lost.':'Your race will continue from exactly where you stopped.'}</p>{!confirmExit&&<p className="hr-gesture-help">Swipe up to jump, down to roll, left or right to steer. Tap to push, double tap to boost. Use Throw to launch a ball.</p>}{confirmExit?<><button className="hr-primary" onClick={onExit}>Leave race</button><button className="hr-secondary" onClick={()=>setConfirmExit(false)}>Keep playing</button></>:<><button className="hr-primary" onClick={()=>setPaused(false)}><Play size={18}/> Resume</button><button className="hr-secondary" onClick={()=>setConfirmExit(true)}>Exit to career</button></>}</div></div>}
  </div>;
 }
