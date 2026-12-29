@@ -6,28 +6,33 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview --host"
+    "preview": "vite preview --host",
+    "build:server": "esbuild server/main.mjs --bundle --platform=node --format=esm --packages=external --outfile=.server/main.mjs",
+    "start:server": "node .server/main.mjs",
+    "test:server": "node server/server.test.mjs"
   },
   "dependencies": {
+    "@react-three/fiber": "^8.17.10",
+    "@react-three/postprocessing": "^2.16.3",
+    "@react-three/rapier": "^1.5.0",
+    "lucide-react": "^0.468.0",
+    "postprocessing": "^6.36.4",
+    "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "three": "^0.170.0",
-    "@react-three/fiber": "^8.17.10",
-    "@react-three/rapier": "^1.5.0",
-    "@react-three/postprocessing": "^2.16.3",
-    "postprocessing": "^6.36.4",
-    "lucide-react": "^0.468.0",
-    "qrcode": "^1.5.4"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
-    "tailwindcss": "^3.4.17",
-    "autoprefixer": "^10.4.20",
-    "postcss": "^8.4.49",
-    "typescript": "^5.7.3",
-    "vite": "^6.0.5",
+    "@types/qrcode": "^1.5.5",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
     "@types/three": "^0.170.0",
-    "@types/qrcode": "^1.5.5"
+    "autoprefixer": "^10.4.20",
+    "esbuild": "^0.25.12",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.5"
   }
 }

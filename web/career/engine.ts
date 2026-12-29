@@ -5,9 +5,11 @@ import {ATHLETE_IDS,athleteName} from './athletes';
 export type Action='left'|'right'|'jump'|'roll'|'push'|'throw'|'boost';
 export type RaceObstacle={id:number;s:number;lane:number;kind:ObstacleKind};
 export type Pickup={id:number;s:number;lane:number;kind:'coin'|'ball';taken:boolean};
-export type Runner={id:number;athlete:AthleteId;name:string;s:number;lat:number;lane:number;speed:number;maxSpeed:number;strength:number;y:number;vy:number;roll:number;slow:number;fall:number;push:number;pushDir:number;cooldown:number;boost:number;finished:number;seen:Set<number>;anim:RunnerAnimData;age:number;nextDecision:number;lastS:number};
+export type Runner={withdrawn?:boolean;id:number;athlete:AthleteId;name:string;s:number;lat:number;lane:number;speed:number;maxSpeed:number;strength:number;y:number;vy:number;roll:number;slow:number;fall:number;push:number;pushDir:number;cooldown:number;boost:number;finished:number;seen:Set<number>;anim:RunnerAnimData;age:number;nextDecision:number;lastS:number};
 export type Shot={id:number;target:number;fromS:number;fromLat:number;age:number;duration:number;finished:boolean};
-export type RaceState={spec:LevelSpec;time:number;countdown:number;runners:Runner[];obstacles:RaceObstacle[];pickups:Pickup[];shots:Shot[];coins:number;balls:number;clears:number;power:number;callout:string;calloutTime:number;done:RaceResult|null;nextShot:number;random:()=>number;throwCooldown:number;};
+export type RaceResources={coins:number;balls:number;clears:number;power:number;callout:string;calloutTime:number;throwCooldown:number};
+export type OnlineRunner={athlete:AthleteId;name:string};
+export type RaceState={humans?:Record<number,RaceResources>;spec:LevelSpec;time:number;countdown:number;runners:Runner[];obstacles:RaceObstacle[];pickups:Pickup[];shots:Shot[];coins:number;balls:number;clears:number;power:number;callout:string;calloutTime:number;done:RaceResult|null;nextShot:number;random:()=>number;throwCooldown:number;};
 const clamp=(x:number,a:number,b:number)=>Math.max(a,Math.min(b,x));
 const rng=(seed:number)=>()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
 const smooth=(cur:number,to:number,rate:number,dt:number)=>cur+(to-cur)*(1-Math.exp(-rate*dt));
@@ -42,13 +44,19 @@ export function createRace(save:CareerSave,level:number):RaceState{
  });
  return {spec,time:0,countdown:3,runners:[p,...rivals],...course(spec),shots:[],coins:0,balls:0,clears:0,power:28,callout:'',calloutTime:0,done:null,nextShot:0,random:rng(level*9127),throwCooldown:0};
 }
-const tell=(s:RaceState,text:string,time=1.4)=>{s.callout=text;s.calloutTime=time;};
+export function createOnlineRace(players:OnlineRunner[],level:number):RaceState{
+ const spec=getLevel(level),resources=()=>({coins:0,balls:0,clears:0,power:28,callout:'',calloutTime:0,throwCooldown:0});
+ const runners=players.map((p,i)=>runner(i,p.athlete,p.name,[1,2,0,3][i%4],i<4?0:-1.35,16.2,1));
+ return {spec,time:0,countdown:3,runners,...course(spec),shots:[],...resources(),humans:Object.fromEntries(runners.map(r=>[r.id,resources()])),done:null,nextShot:0,random:rng(level*9127)};
+}
+const human=(s:RaceState,id:number)=>s.humans?s.humans[id]:id===0?s:undefined;
+const tell=(s:RaceResources,text:string,time=1.4)=>{s.callout=text;s.calloutTime=time;};
 const jump=(r:Runner)=>{if(r.y<.04&&r.roll<=0&&r.fall<=0){r.vy=10.6;r.y=.025;return true;}return false;};
 const roll=(r:Runner)=>{if(r.y<.06&&r.roll<=0&&r.fall<=0){r.roll=.72;return true;}return false;};
 function attack(s:RaceState,attacker:Runner,target:Runner){
  attacker.push=.3;attacker.pushDir=target.lat>=attacker.lat?1:-1;attacker.cooldown=1.05;
- if(attacker.strength>=target.strength){target.slow=Math.max(target.slow,1.5+Math.min(1,(attacker.strength-target.strength)*.12));if(attacker.id===0)tell(s,'SHOVE LANDED!');else if(target.id===0)tell(s,'RIVAL SHOVED YOU!',1);}
- else if(attacker.id===0)tell(s,'TOO STRONG — TRAIN STRENGTH',1.8);
+ if(attacker.strength>=target.strength){target.slow=Math.max(target.slow,1.5+Math.min(1,(attacker.strength-target.strength)*.12));const a=human(s,attacker.id),t=human(s,target.id);if(a)tell(a,'SHOVE LANDED!');if(t)tell(t,'RIVAL SHOVED YOU!',1);}
+ else {const a=human(s,attacker.id);if(a)tell(a,'TOO STRONG — TRAIN STRENGTH',1.8);}
 }
 function chooseAI(s:RaceState,r:Runner){
  if(r.finished)return;
@@ -79,30 +87,34 @@ function setAnim(r:Runner,state:AthleteAnimState,dt:number,oldLat:number){
 export function currentRank(s:RaceState):number{
  const p=s.runners[0];return 1+s.runners.slice(1).filter(r=>p.finished?(r.finished>0&&r.finished<=p.finished):(r.finished>0||r.s>p.s+.025)).length;
 }
-export function stepRace(s:RaceState,dt:number,actions:Action[]){
+export function stepRace(s:RaceState,dt:number,actions:Action[],onlineActions?:Record<number,Action[]>){
  if(s.done)return;
  dt=clamp(dt,0,.05);if(dt<=0)return;
  if(s.countdown>0){s.countdown=Math.max(0,s.countdown-dt);return;}
- s.time+=dt;s.calloutTime=Math.max(0,s.calloutTime-dt);s.throwCooldown=Math.max(0,s.throwCooldown-dt);
- const p=s.runners[0];
- for(const action of actions){
+ s.time+=dt;
+ for(const p of s.runners){
+ const h=human(s,p.id);if(!h||p.finished||p.withdrawn)continue;
+ h.calloutTime=Math.max(0,h.calloutTime-dt);h.throwCooldown=Math.max(0,h.throwCooldown-dt);
+ for(const action of (s.humans?onlineActions?.[p.id]??[]:actions)){
   if(action==='left'||action==='right')p.lane=clamp(p.lane+(action==='left'?-1:1),0,3);
   else if(action==='jump')jump(p);
   else if(action==='roll')roll(p);
-  else if(action==='boost'){if(s.power>=35&&p.boost<=0){s.power-=35;p.boost=2.0;tell(s,'BOOST!',.8);}else if(p.boost<=0)tell(s,'BUILD POWER TO BOOST',1);}
+  else if(action==='boost'){if(h.power>=35&&p.boost<=0){h.power-=35;p.boost=2.0;tell(h,'BOOST!',.8);}else if(p.boost<=0)tell(h,'BUILD POWER TO BOOST',1);}
   else if(action==='push'&&p.cooldown<=0&&p.fall<=0){
-   const target=s.runners.slice(1).filter(r=>!r.finished&&Math.abs(r.s-p.s)<3&&Math.abs(r.lat-p.lat)<2.65).sort((a,b)=>Math.abs(a.s-p.s)-Math.abs(b.s-p.s))[0];
-   if(target)attack(s,p,target);else tell(s,'GET CLOSER TO SHOVE',1);
-  }else if(action==='throw'&&s.throwCooldown<=0){
-   const target=s.runners.slice(1).filter(r=>!r.finished&&r.s>p.s+.3&&r.s-p.s<=30).sort((a,b)=>a.s-b.s)[0];
-   if(!s.balls)tell(s,'COLLECT A BALL FIRST',1);else if(!target)tell(s,'NO RIVAL AHEAD IN RANGE',1);
-   else {s.balls--;s.throwCooldown=.7;s.shots.push({id:++s.nextShot,target:target.id,fromS:p.s,fromLat:p.lat,age:0,duration:.33+Math.min(.35,(target.s-p.s)/80),finished:false});tell(s,'BALL AWAY!',.6);}
+   const target=s.runners.filter(r=>r.id!==p.id&&!r.finished&&!r.withdrawn&&Math.abs(r.s-p.s)<3&&Math.abs(r.lat-p.lat)<2.65).sort((a,b)=>Math.abs(a.s-p.s)-Math.abs(b.s-p.s))[0];
+   if(target)attack(s,p,target);else tell(h,'GET CLOSER TO SHOVE',1);
+  }else if(action==='throw'&&h.throwCooldown<=0){
+   const target=s.runners.filter(r=>r.id!==p.id&&!r.finished&&!r.withdrawn&&r.s>p.s+.3&&r.s-p.s<=30).sort((a,b)=>a.s-b.s)[0];
+   if(!h.balls)tell(h,'COLLECT A BALL FIRST',1);else if(!target)tell(h,'NO RIVAL AHEAD IN RANGE',1);
+   else {h.balls--;h.throwCooldown=.7;s.shots.push({id:++s.nextShot,target:target.id,fromS:p.s,fromLat:p.lat,age:0,duration:.33+Math.min(.35,(target.s-p.s)/80),finished:false});tell(h,'BALL AWAY!',.6);}
   }
  }
+ }
  for(const r of s.runners){
-  if(r.finished){setAnim(r,r.id===0&&currentRank(s)===1?'victory':'idle',dt,r.lat);continue;}
+  if(r.withdrawn){setAnim(r,'idle',dt,r.lat);continue;}
+  if(r.finished){setAnim(r,s.humans?(s.runners.some(o=>o.id!==r.id&&o.finished>0&&(o.finished<r.finished||(o.finished===r.finished&&o.id<r.id)))?'defeat':'victory'):(r.id===0&&currentRank(s)===1?'victory':'idle'),dt,r.lat);continue;}
   r.lastS=r.s;r.age+=dt;r.roll=Math.max(0,r.roll-dt);r.slow=Math.max(0,r.slow-dt);r.fall=Math.max(0,r.fall-dt);r.push=Math.max(0,r.push-dt);r.cooldown=Math.max(0,r.cooldown-dt);r.boost=Math.max(0,r.boost-dt);
-  if(r.id!==0)chooseAI(s,r);
+  const h=human(s,r.id);if(!h)chooseAI(s,r);
   const oldLat=r.lat;
   r.lat=smooth(r.lat,LANE_CENTERS[r.lane],10,dt);
   const oldY=r.y;
@@ -115,24 +127,24 @@ export function stepRace(s:RaceState,dt:number,actions:Action[]){
    r.seen.add(o.id);
    if(Math.abs(r.lat-LANE_CENTERS[o.lane])>1.03)continue;
    const safe=o.kind==='hurdle'?(r.y>.56):o.kind==='roll'?(r.roll>0&&r.y<.1):o.kind==='trap'?(r.y>.4):false;
-   if(safe){if(r.id===0){s.clears++;s.power=Math.min(100,s.power+12);tell(s,o.kind==='roll'?'CLEAN ROLL!':'CLEAN CLEAR!',.7);}}
+   if(safe){if(h){h.clears++;h.power=Math.min(100,h.power+12);tell(h,o.kind==='roll'?'CLEAN ROLL!':'CLEAN CLEAR!',.7);}}
    else{r.slow=Math.max(r.slow,o.kind==='fire'?2.3:o.kind==='trap'?1.6:1.25);if(o.kind!=='trap'){r.fall=.45;r.roll=0;r.y=0;r.vy=0;}else r.speed*=.68;
-    if(r.id===0)tell(s,o.kind==='fire'?'FIRE — CHANGE LANES!':o.kind==='roll'?'ROLL UNDER THE BAR!':o.kind==='trap'?'TRAP — SLOWED!':'HURDLE HIT!',1.2);}
+    if(h)tell(h,o.kind==='fire'?'FIRE — CHANGE LANES!':o.kind==='roll'?'ROLL UNDER THE BAR!':o.kind==='trap'?'TRAP — SLOWED!':'HURDLE HIT!',1.2);}
   }
-  if(r.id===0){
+  if(h){
    for(const item of s.pickups)if(!item.taken&&Math.abs(r.s-item.s)<1.25&&Math.abs(r.lat-LANE_CENTERS[item.lane])<.9&&r.y<1.1){
-    item.taken=true;if(item.kind==='coin'){s.coins+=5;s.power=Math.min(100,s.power+4);tell(s,'+5 COINS',.6);}else{s.balls=Math.min(3,s.balls+1);tell(s,'BALL COLLECTED',.8);}
+    item.taken=true;if(item.kind==='coin'){h.coins+=5;h.power=Math.min(100,h.power+4);tell(h,'+5 COINS',.6);}else{h.balls=Math.min(3,h.balls+1);tell(h,'BALL COLLECTED',.8);}
    }
-   s.power=Math.min(100,s.power+dt*1.6);
+   h.power=Math.min(100,h.power+dt*1.6);
   }
   // Small side-to-side separation prevents two bodies sharing an exact lane centre.
-  for(const other of s.runners){if(other.id>=r.id||other.finished)continue;if(Math.abs(r.s-other.s)<.55&&Math.abs(r.lat-other.lat)<.45){r.lat=clamp(r.lat+(r.lat>=other.lat?.12:-.12),-4.02,4.02);}}
+  for(const other of s.runners){if(other.id>=r.id||other.finished||other.withdrawn)continue;if(Math.abs(r.s-other.s)<.55&&Math.abs(r.lat-other.lat)<.45){r.lat=clamp(r.lat+(r.lat>=other.lat?.12:-.12),-4.02,4.02);}}
   const state:AthleteAnimState=r.fall>0?'fall':r.roll>0?'roll':r.push>0?'push':r.y>0?'jump':r.slow>0?'stumble':oldY>0?'land':r.speed<3?'accel':'run';
   setAnim(r,state,dt,oldLat);
   if(r.s>=s.spec.distance){r.finished=s.time-dt+clamp((s.spec.distance-r.lastS)/Math.max(1,r.speed),0,dt);r.s=s.spec.distance;}
  }
- for(const shot of s.shots){if(shot.finished)continue;shot.age+=dt;if(shot.age>=shot.duration){shot.finished=true;const target=s.runners[shot.target];if(!target.finished){target.slow=Math.max(target.slow,2.1);tell(s,'DIRECT HIT — RIVAL SLOWED!',1);}}}
+ for(const shot of s.shots){if(shot.finished)continue;shot.age+=dt;if(shot.age>=shot.duration){shot.finished=true;const target=s.runners[shot.target];if(!target.finished&&!target.withdrawn){target.slow=Math.max(target.slow,2.1);const h=human(s,target.id);if(h)tell(h,'HIT BY A BALL!',1);if(!s.humans)tell(s,'DIRECT HIT — RIVAL SLOWED!',1);}}}
  s.shots=s.shots.filter(q=>!q.finished);
- if(p.finished){s.done={rank:currentRank(s),time:p.finished,coins:s.coins,clears:s.clears,level:s.spec.level};p.anim.animState=s.done.rank===1?'victory':'defeat';}
+ const p=s.runners[0];if(!s.humans&&p.finished){s.done={rank:currentRank(s),time:p.finished,coins:s.coins,clears:s.clears,level:s.spec.level};p.anim.animState=s.done.rank===1?'victory':'defeat';}
 }
 export function nextObstacle(s:RaceState){const p=s.runners[0];return s.obstacles.find(o=>o.s>=p.s&&o.lane===p.lane&&o.s-p.s<25);}

@@ -1,0 +1,54 @@
+// Real network integration test, using eight independent WebSocket clients.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {WebSocket} from 'ws';
+const port=8765;
+const server=spawn(process.execPath,['.server/main.mjs'],{env:{...process.env,PORT:String(port),RAILWAY_ENVIRONMENT:''},stdio:['ignore','pipe','inherit']});
+const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
+const clients=[];
+function client(){
+ const ws=new WebSocket('ws://127.0.0.1:'+port+'/ws',{origin:'http://localhost:5173'});
+ const messages=[];ws.on('message',raw=>messages.push(JSON.parse(raw.toString())));
+ const next=async(predicate,timeout=5000)=>{
+  const end=Date.now()+timeout;
+  while(Date.now()<end){const i=messages.findIndex(predicate);if(i>=0){const m=messages.splice(i,1)[0];return m;}await wait(20);}
+  throw Error('Timed out waiting for message. Recent: '+JSON.stringify(messages.slice(-2)).slice(0,500));
+ };
+ const c={ws,send:m=>ws.send(JSON.stringify(m)),next};clients.push(c);return c;
+}
+const athletes=['john','mary','kai','nova','riley','jules','mika','sam'];
+try{
+ await new Promise((resolve,reject)=>{server.once('error',reject);server.stdout.once('data',resolve);server.once('exit',()=>reject(Error('Server exited')));});
+ assert.equal((await (await fetch('http://localhost:'+port+'/health')).json()).maxPlayers,8);
+ const host=client();await host.next(m=>m.type==='hello');host.send({type:'create',athlete:'john',name:'Host'});
+ const joined=await host.next(m=>m.type==='joined');const code=joined.room.code;
+ const all=[host],tickets=[joined];
+ for(let i=1;i<8;i++){const c=client();await c.next(m=>m.type==='hello');c.send({type:'join',code,athlete:athletes[i]});tickets.push(await c.next(m=>m.type==='joined'));all.push(c);}
+ assert.equal((await host.next(m=>m.type==='room'&&m.room.players.length===8)).room.players.length,8);
+ const extra=client();await extra.next(m=>m.type==='hello');extra.send({type:'join',code,athlete:'john'});assert.match((await extra.next(m=>m.type==='error')).message,/full/);
+ // Non-host cannot change level or start. Host can set level 1–30, all players become unready.
+ all[1].send({type:'level',level:30});host.send({type:'level',level:2});await host.next(m=>m.type==='room'&&m.room.level===2);
+ all.forEach(c=>c.send({type:'ready',ready:true}));await host.next(m=>m.type==='room'&&m.room.players.every(p=>p.ready));
+ host.send({type:'start'});const prep=await host.next(m=>m.type==='state'&&m.phase==='loading');
+ assert.equal(prep.runners.length,8);assert.equal(prep.countdown,3);
+ all.slice(0,7).forEach(c=>c.send({type:'loaded',round:1}));await wait(350);
+ all[7].send({type:'loaded',round:1});
+ await host.next(m=>m.type==='state'&&m.phase==='racing'&&m.countdown===0,6000);
+ // Player 2 can steer only their own runner, not spoof another player's identity.
+ all[1].send({type:'action',round:1,action:'right',id:tickets[0].id});
+ const steer=await host.next(m=>m.type==='state'&&m.runners[1].lane===3);
+ assert.equal(steer.runners[0].lane,1);
+ all[1].send({type:'action',round:1,action:'jump'});
+ const jumped=await all[7].next(m=>m.type==='state'&&m.runners[1].y>.05);
+ assert.ok(jumped.runners[1].y>.05);
+ // Resume with the private session token while a room is racing.
+ all[7].ws.close();await host.next(m=>m.type==='room'&&m.room.players.length===8&&!m.room.players[7].connected);
+ const resumed=client();await resumed.next(m=>m.type==='hello');
+ resumed.send({type:'resume',token:tickets[7].token,code});assert.equal((await resumed.next(m=>m.type==='joined')).id,tickets[7].id);
+ await resumed.next(m=>m.type==='state'&&m.round===1);
+ // All eight get the same authoritative final leaderboard.
+ const result=await host.next(m=>m.type==='results',35000);assert.equal(result.results.length,8);assert.equal(result.results[0].rank,1);
+ const other=await resumed.next(m=>m.type==='results',5000);assert.deepEqual(result.results,other.results);
+ host.send({type:'rematch'});assert.equal((await host.next(m=>m.type==='room'&&m.room.phase==='lobby'&&m.room.round===1)).room.players.length,8);
+ console.log('PASS: 8 live sockets, ninth rejected, shared level, load barrier, authoritative isolated action, reconnect, shared rankings, rematch.');
+}finally{for(const c of clients)c.ws.terminate();server.kill();}

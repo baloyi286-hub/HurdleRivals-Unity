@@ -1,0 +1,26 @@
+.hr-online-main{max-width:650px;display:flex;flex-direction:column;gap:14px}
+.hr-online-panel{display:flex;flex-direction:column;gap:14px}
+.hr-online-title{display:flex;align-items:center;gap:12px;color:#ffc344}
+.hr-online-title h1,.hr-online-title h2{color:#f3f6fc}
+.hr-online-title p{margin-top:4px}
+.hr-connection{display:flex;align-items:center;gap:4px;font-size:11px;color:#bcc9db;white-space:nowrap}
+.hr-connection.online{color:#83e4b3}
+.hr-online-athletes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.hr-online-athletes button{background:#263749;border:1px solid #506078;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;font-weight:800;padding:5px;color:#e8edf4;min-width:0}
+.hr-online-athletes button.selected{border:2px solid #ffc344;color:#ffcf63;background:#403b2b}
+.hr-online-athletes img{width:100%;max-width:75px;aspect-ratio:1;object-fit:contain}
+.hr-code{border:1px solid #776445;background:#292d36;color:#ffcf63;border-radius:10px;text-align:center;font-size:clamp(28px,9vw,46px);font-weight:900;letter-spacing:5px;padding:12px;font-variant-numeric:tabular-nums}
+.hr-online-buttons{display:flex;gap:8px}
+.hr-online-players{display:flex;flex-direction:column;gap:6px}
+.hr-player{display:flex;align-items:center;gap:10px;background:#233244;border:1px solid #394a5f;padding:7px 10px;border-radius:9px;min-height:58px}
+.hr-player img{width:45px;height:45px;object-fit:contain}
+.hr-player>div{flex:1;min-width:0;display:flex;flex-direction:column}
+.hr-player b{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hr-player small{font-size:11px;color:#aebbd0}
+.hr-player>span{display:flex;align-items:center;gap:4px;font-size:11px;color:#b8c5d6}
+.hr-player>span.ready{color:#9ae8b9}
+.hr-place{color:#ffcc5f;min-width:24px}
+.hr-name-label select{height:44px;background:#142132;color:#fff;border:1px solid #475970;border-radius:8px;padding:8px}
+.hr-online-banner{position:absolute;z-index:10;top:22%;left:50%;transform:translateX(-50%);border-radius:9px;background:#142132e8;color:#ffd75d;white-space:nowrap;padding:12px 14px;font-weight:800;font-size:13px;pointer-events:none}
+.hr-online-status{padding:10px;color:#ffc344!important}
+@media(max-width:400px){.hr-connection{font-size:0}.hr-online-main{padding-top:12px}.hr-player{gap:7px}}

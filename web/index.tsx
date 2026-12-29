@@ -3,12 +3,15 @@ import './controllerBridge';
 import {createRoot} from 'react-dom/client';
 import App from './App';
 import CareerApp from './career/CareerApp';
+import OnlineApp from './career/OnlineApp';
 import React,{useState} from 'react';
 
 function MobileEntry(){
   const native='AndroidBridge' in window;
-  const [legacy,setLegacy]=useState(native||new URLSearchParams(window.location.search).has('legacy'));
-  return legacy?<App initialMultiplayer={!native} onCareer={native?undefined:()=>setLegacy(false)}/>:<CareerApp onMultiplayer={()=>setLegacy(true)}/>;
+  const params=new URLSearchParams(window.location.search);
+  const [legacy,setLegacy]=useState(native||params.has('legacy'));
+  const [online,setOnline]=useState(()=>{try{return !native&&(params.has('room')||!!sessionStorage.getItem('hurdle-rivals-online-v1'));}catch{return !native&&params.has('room');}});
+  return legacy?<App initialMultiplayer={!native} onCareer={native?undefined:()=>setLegacy(false)}/>:online?<OnlineApp initialCode={params.get('room')??''} onCareer={()=>setOnline(false)}/>:<CareerApp onMultiplayer={()=>setOnline(true)}/>;
 }
 
 // Self-contained in immutable index.tsx so LLM edits to input.ts cannot break
