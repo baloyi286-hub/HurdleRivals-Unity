@@ -3,7 +3,8 @@ import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowLeft,Copy,Flag,Users,Wifi,Share2,Check,RefreshCw} from 'lucide-react';
 import {ATHLETE_IDS,athleteName,defaultOutfit,type Outfit} from './athletes';
 import {loadCareer,getLevel,type CareerSave} from './progression';
-import {createOnlineRace,type Action,type RaceState,type RaceResources,type Runner,type Shot} from './engine';
+import {createOnlineRace,type Action,type RaceResources,type Shot} from './engine';
+import {OnlinePrediction,type WireRunner} from './onlinePrediction';
 import type {AthleteId} from '../types';
 import {useRunnerAssets} from '../components/runnerAssets';
 import {LoadedCareerRace} from './CareerRace';
@@ -15,7 +16,7 @@ const ENDPOINT=import.meta.env.VITE_MULTIPLAYER_WS||(location.hostname==='localh
 const SESSION_KEY='hurdle-rivals-online-v1';
 type Profile={id:string;name:string;athlete:AthleteId;outfit:Outfit;connected:boolean;ready:boolean};
 type Room={code:string;host:string;phase:'lobby'|'loading'|'racing'|'results';level:number;round:number;players:Profile[]};
-type State={type:'state';round:number;tick:number;phase:Room['phase'];time:number;countdown:number;runners:Pick<Runner,'s'|'lat'|'lane'|'speed'|'y'|'finished'|'withdrawn'|'anim'>[];pickups:number[];shots:Shot[];resources:Record<number,RaceResources>};
+type State={type:'state';round:number;tick:number;phase:Room['phase'];time:number;countdown:number;receivedAt:number;runners:WireRunner[];acks?:number[];pickups:number[];shots:Shot[];resources:Record<number,RaceResources>};
 type Result={id:string;name:string;athlete:AthleteId;time:number|null;distance:number;rank:number};
 type Session={id:string;code:string;token:string};
 const getSession=():Session|null=>{try{return JSON.parse(sessionStorage.getItem(SESSION_KEY)||'null');}catch{return null;}};
@@ -23,31 +24,34 @@ const setSession=(s:Session|null)=>{try{s?sessionStorage.setItem(SESSION_KEY,JSO
 const portrait=(id:AthleteId)=>new URL('portraits/'+id+'.png',document.baseURI).href;
 
 function useOnline(){
- const wsRef=useRef<WebSocket|null>(null),session=useRef<Session|null>(getSession()),state=useRef<State|null>(null);
+ const wsRef=useRef<WebSocket|null>(null),session=useRef<Session|null>(getSession()),state=useRef<State|null>(null),rtt=useRef(100);
  const [room,setRoom]=useState<Room|null>(null),[id,setId]=useState(session.current?.id??''),[connected,setConnected]=useState(false),[error,setError]=useState(''),[results,setResults]=useState<Result[]>([]);
  const send=useCallback((m:object)=>{const ws=wsRef.current;if(ws?.readyState===WebSocket.OPEN){ws.send(JSON.stringify(m));return true;}setError('Not connected yet. Please try again.');return false;},[]);
  const leave=useCallback(()=>{if(session.current){send({type:'leave'});session.current=null;setSession(null);}state.current=null;setRoom(null);setId('');setResults([]);setError('');},[send]);
  useEffect(()=>{
-  let disposed=false,timeout=0,retry=0,ws:WebSocket;
+  let disposed=false,timeout=0,retry=0,ws:WebSocket,pingTimer=0;
+  let samples=0;
+  const ping=()=>{if(ws?.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'ping',at:performance.now()}));};
   let resuming=false;
   const connect=()=>{
    if(disposed)return;
    ws=new WebSocket(ENDPOINT);wsRef.current=ws;
-   ws.onopen=()=>{if(disposed)return;retry=0;setConnected(true);setError('');resuming=!!session.current;if(session.current)ws.send(JSON.stringify({type:'resume',code:session.current.code,token:session.current.token}));};
+   ws.onopen=()=>{if(disposed)return;retry=0;samples=0;setConnected(true);setError('');ping();clearInterval(pingTimer);pingTimer=window.setInterval(ping,1500);resuming=!!session.current;if(session.current)ws.send(JSON.stringify({type:'resume',code:session.current.code,token:session.current.token}));};
    ws.onmessage=e=>{if(disposed)return;let m;try{m=JSON.parse(e.data);}catch{return;}
     if(m.type==='joined'){resuming=false;session.current={id:m.id,token:m.token,code:m.room.code};setSession(session.current);setId(m.id);setRoom(m.room);setError('');}
     else if(m.type==='room'){setRoom(m.room);if(m.room.phase==='lobby')setResults([]);}
-    else if(m.type==='state'){if(!state.current||m.round!==state.current.round||m.tick>=state.current.tick)state.current=m;}
+    else if(m.type==='state'){if(!state.current||m.round!==state.current.round||m.tick>=state.current.tick)state.current={...m,receivedAt:performance.now()};}
+    else if(m.type==='pong'&&Number.isFinite(m.at)){const ms=performance.now()-m.at;if(ms>=0&&ms<3000){rtt.current=samples++===0?ms:rtt.current*.8+ms*.2;}}
     else if(m.type==='results')setResults(m.results);
     else if(m.type==='error'){setError(m.message);if(resuming){resuming=false;session.current=null;setSession(null);setRoom(null);setId('');state.current=null;}}
    };
-   ws.onclose=()=>{if(disposed)return;setConnected(false);timeout=window.setTimeout(connect,Math.min(6000,500*2**retry++));};
+   ws.onclose=()=>{if(disposed)return;clearInterval(pingTimer);setConnected(false);timeout=window.setTimeout(connect,Math.min(6000,500*2**retry++));};
    ws.onerror=()=>{if(!disposed)setConnected(false);};
   };
   connect();
-  return()=>{disposed=true;clearTimeout(timeout);ws?.close();wsRef.current=null;};
+  return()=>{disposed=true;clearTimeout(timeout);clearInterval(pingTimer);ws?.close();wsRef.current=null;};
  },[]);
- return {room,id,connected,error,setError,results,state,send,leave};
+ return {room,id,connected,error,setError,results,state,rtt,send,leave};
 }
 
 function OnlineRace({room,id,save,network,onLeave}:{room:Room;id:string;save:CareerSave;network:ReturnType<typeof useOnline>;onLeave:()=>void}){
@@ -59,30 +63,75 @@ function OnlineRace({room,id,save,network,onLeave}:{room:Room;id:string;save:Car
  },[order,room.level]);
  const outfits=useMemo(()=>profiles.map(p=>p.outfit),[profiles]);
  const ids=profiles.map(p=>p.athlete),assets=useRunnerAssets(ids);
- const lastTick=useRef(-1),target=useRef<State|null>(null),lastAge=useRef(0),readySent=useRef(false);
+ const predictor=useMemo(()=>new OnlinePrediction(race.runners[0],room.level),[race]);
+ const target=useRef<State|null>(null),readySent=useRef(false),correction=useRef(0);
  const phase=room.phase;
- useEffect(()=>{if(assets.ready&&network.connected&&phase==='loading'&&!readySent.current){readySent.current=network.send({type:'loaded',round:room.round});}if(!network.connected)readySent.current=false;},[assets.ready,network.connected,phase,room.round]);
- const frame=(dt:number)=>{
+ const [renderReady,setRenderReady]=useState(false);
+ const onRenderReady=useCallback(()=>setRenderReady(true),[]);
+ useEffect(()=>{if(assets.ready&&renderReady&&network.connected&&phase==='loading'&&!readySent.current){readySent.current=network.send({type:'loaded',round:room.round});}if(!network.connected)readySent.current=false;},[assets.ready,renderReady,network.connected,phase,room.round]);
+ useEffect(()=>{if(!network.connected){predictor.disconnect();correction.current=0;}},[network.connected,predictor]);
+ const readSnapshot=()=>{
   const incoming=network.state.current;
-  if(incoming&&incoming.round===room.round&&incoming.tick!==lastTick.current){
-   lastTick.current=incoming.tick;target.current=incoming;lastAge.current=0;
-   const h=incoming.resources[serverIndex];if(h)Object.assign(race,h);
-   const taken=new Set(incoming.pickups);race.pickups.forEach(p=>p.taken=taken.has(p.id));
-   race.shots=incoming.shots.map(q=>({...q,target:order.indexOf(q.target)})).filter(q=>q.target>=0);
-  }
-  const t=target.current;if(!t)return;lastAge.current+=dt;
-  race.time=t.time;race.countdown=t.countdown;
-  const factor=1-Math.exp(-Math.min(dt,.1)*19);
-  for(let n=0;n<order.length;n++){
-   const r=race.runners[n],from=t.runners[order[n]];if(!from)continue;
-   const snap=t.countdown>0||Math.abs(r.s-from.s)>6||t.tick===0;
-   r.s=snap?from.s:r.s+(from.s-r.s)*factor;r.lat=snap?from.lat:r.lat+(from.lat-r.lat)*factor;r.y=snap?from.y:r.y+(from.y-r.y)*factor;
-   r.lane=from.lane;r.finished=from.finished;r.speed=from.speed;r.withdrawn=from.withdrawn;
-   Object.assign(r.anim,from.anim);r.anim.y=r.y;r.anim.stateTime=from.anim.stateTime+Math.min(.1,lastAge.current);
+  if(!incoming||incoming.round!==room.round||incoming===target.current)return;
+  const previous=target.current;
+  target.current=incoming;
+  race.time=incoming.time;race.countdown=incoming.countdown;
+  const h=incoming.resources[serverIndex];if(h)Object.assign(race,h);
+  const taken=new Set(incoming.pickups);race.pickups.forEach(p=>p.taken=taken.has(p.id));
+  race.shots=incoming.shots.map(q=>({...q,target:order.indexOf(q.target)})).filter(q=>q.target>=0);
+  const w=incoming.runners[serverIndex];
+  if(w&&h&&incoming.acks){
+   const before=predictor.player.s,wasReady=predictor.ready;
+   predictor.reconcile({tick:incoming.tick,time:incoming.time,countdown:incoming.countdown,runner:w,resources:h,pickups:incoming.pickups,ack:incoming.acks[serverIndex]??0},incoming.receivedAt,network.rtt.current);
+   // Smooth only longitudinal reconciliation, not jump/roll/steering. A large
+   // correction (e.g. a real collision) must still be shown immediately.
+   if(wasReady&&previous&&incoming.countdown<=0){
+    const diff=before-predictor.player.s;
+    correction.current=Math.abs(diff)<1.4?Math.max(-1.4,Math.min(1.4,correction.current+diff)):0;
+   }
   }
  };
- if(!assets.ready||phase==='loading')return <div className="hr-career"><main className="hr-main hr-online-main"><section className="hr-panel hr-online-panel"><div className="hr-preload-portraits">{ids.map((a,i)=><img key={i} alt="" src={portrait(a)}/>)}</div><h2>{assets.failed?'Unable to load athletes':!assets.ready?'Preparing your athletes':'Waiting for everyone'}</h2><p>{assets.readyCount} / {ids.length} athletes ready. The race starts when all phones are ready.</p><div className="hr-progress-track"><i style={{width:100*assets.readyCount/ids.length+'%'}}/></div>{assets.failed&&<button className="hr-primary" onClick={assets.retry}>Retry loading</button>}{room.host===id&&phase==='loading'&&<button className="hr-secondary" onClick={()=>network.send({type:'cancel'})}>Cancel start</button>}<button className="hr-secondary" onClick={onLeave}>Leave room</button></section></main></div>;
- return <LoadedCareerRace race={race} save={save} level={room.level} onDone={()=>{}} onExit={onLeave} online={{frame,action:a=>network.send({type:'action',action:a,round:room.round}),connected:network.connected,outfits}}/>;
+ const frame=(dt:number)=>{
+  readSnapshot();
+  const t=target.current;if(!t)return;
+  const now=performance.now(),age=Math.max(0,now-t.receivedAt)/1000;
+  if(network.connected)predictor.advance(now);
+  const hasPrediction=!!t.acks&&predictor.ready&&network.connected;
+  const factor=1-Math.exp(-Math.min(dt,.1)*22);
+  for(let n=0;n<order.length;n++){
+   const r=race.runners[n],from=t.runners[order[n]];if(!from)continue;
+   if(n===0&&hasPrediction){
+    const predicted=predictor.player;
+    correction.current*=Math.exp(-Math.min(dt,.1)*18);
+    r.s=Math.min(race.spec.distance,predicted.s+correction.current);
+    r.lat=predicted.lat;r.y=predicted.y;r.lane=predicted.lane;r.speed=predicted.speed;
+    r.finished=from.finished;r.withdrawn=from.withdrawn;
+    Object.assign(r.anim,predicted.anim);r.anim.y=r.y;
+    race.power=predictor.resources.power;
+   }else{
+    // Other runners remain server-driven. Brief extrapolation compensates
+    // snapshot transit and prevents them from trailing the predicted runner.
+    const lead=from.finished||from.withdrawn||t.countdown>0?0:Math.min(.45,age+Math.min(.45,network.rtt.current/1000));
+    const s=Math.min(race.spec.distance,from.s+from.speed*lead);
+    const y=from.y>0?Math.max(0,from.y+from.anim.vy*lead-13*lead*lead):from.y;
+    const snap=t.countdown>0||Math.abs(r.s-s)>6||t.tick===0||!!from.finished;
+    r.s=snap?s:r.s+(s-r.s)*factor;r.lat=snap?from.lat:r.lat+(from.lat-r.lat)*factor;r.y=snap?y:r.y+(y-r.y)*factor;
+    r.lane=from.lane;r.finished=from.finished;r.speed=from.speed;r.withdrawn=from.withdrawn;
+    Object.assign(r.anim,from.anim);r.anim.y=r.y;r.anim.stateTime=from.anim.stateTime+Math.min(.1,age);
+   }
+  }
+ };
+ const action=(a:Action)=>{
+  if(!network.connected)return;
+  readSnapshot();
+  const incoming=target.current;
+  if(!incoming?.acks){network.send({type:'action',action:a,round:room.round});return;}
+  const p=predictor.player;
+  const near=a==='push'?race.runners.slice(1).filter(r=>!r.finished&&!r.withdrawn&&Math.abs(r.s-p.s)<3&&Math.abs(r.lat-p.lat)<2.65).sort((x,y)=>Math.abs(x.s-p.s)-Math.abs(y.s-p.s))[0]:undefined;
+  predictor.input(a,performance.now(),seq=>network.send({type:'action',action:a,round:room.round,seq}),near?(near.lat>=p.lat?1:-1):undefined);
+ };
+ if(!assets.ready)return <div className="hr-career"><main className="hr-main hr-online-main"><section className="hr-panel hr-online-panel"><div className="hr-preload-portraits">{ids.map((a,i)=><img key={i} alt="" src={portrait(a)}/>)}</div><h2>{assets.failed?'Unable to load athletes':!assets.ready?'Preparing your athletes':'Waiting for everyone'}</h2><p>{assets.readyCount} / {ids.length} athletes ready. The race starts when all phones are ready.</p><div className="hr-progress-track"><i style={{width:100*assets.readyCount/ids.length+'%'}}/></div>{assets.failed&&<button className="hr-primary" onClick={assets.retry}>Retry loading</button>}{room.host===id&&phase==='loading'&&<button className="hr-secondary" onClick={()=>network.send({type:'cancel'})}>Cancel start</button>}<button className="hr-secondary" onClick={onLeave}>Leave room</button></section></main></div>;
+ return <LoadedCareerRace race={race} save={save} level={room.level} onDone={()=>{}} onExit={onLeave} online={{frame,action,connected:network.connected,outfits,loading:phase==='loading',onRenderReady,cancel:room.host===id?()=>network.send({type:'cancel'}):undefined}}/>;
 }
 
 export default function OnlineApp({onCareer,initialCode=''}:{onCareer:()=>void;initialCode?:string}){

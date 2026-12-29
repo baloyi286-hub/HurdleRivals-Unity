@@ -5,7 +5,7 @@ import {ATHLETE_IDS,athleteName} from './athletes';
 export type Action='left'|'right'|'jump'|'roll'|'push'|'throw'|'boost';
 export type RaceObstacle={id:number;s:number;lane:number;kind:ObstacleKind};
 export type Pickup={id:number;s:number;lane:number;kind:'coin'|'ball';taken:boolean};
-export type Runner={withdrawn?:boolean;id:number;athlete:AthleteId;name:string;s:number;lat:number;lane:number;speed:number;maxSpeed:number;strength:number;y:number;vy:number;roll:number;slow:number;fall:number;push:number;pushDir:number;cooldown:number;boost:number;finished:number;seen:Set<number>;anim:RunnerAnimData;age:number;nextDecision:number;lastS:number};
+export type Runner={withdrawn?:boolean;bufferedMove?:'jump'|'roll';bufferRemaining?:number;id:number;athlete:AthleteId;name:string;s:number;lat:number;lane:number;speed:number;maxSpeed:number;strength:number;y:number;vy:number;roll:number;slow:number;fall:number;push:number;pushDir:number;cooldown:number;boost:number;finished:number;seen:Set<number>;anim:RunnerAnimData;age:number;nextDecision:number;lastS:number};
 export type Shot={id:number;target:number;fromS:number;fromLat:number;age:number;duration:number;finished:boolean};
 export type RaceResources={coins:number;balls:number;clears:number;power:number;callout:string;calloutTime:number;throwCooldown:number};
 export type OnlineRunner={athlete:AthleteId;name:string};
@@ -53,6 +53,15 @@ const human=(s:RaceState,id:number)=>s.humans?s.humans[id]:id===0?s:undefined;
 const tell=(s:RaceResources,text:string,time=1.4)=>{s.callout=text;s.calloutTime=time;};
 const jump=(r:Runner)=>{if(r.y<.04&&r.roll<=0&&r.fall<=0){r.vy=10.6;r.y=.025;return true;}return false;};
 const roll=(r:Runner)=>{if(r.y<.06&&r.roll<=0&&r.fall<=0){r.roll=.72;return true;}return false;};
+function jumpOrRoll(s:RaceState,r:Runner,action:'jump'|'roll'){
+ const success=action==='jump'?jump(r):roll(r);
+ if(success){r.bufferedMove=undefined;r.bufferRemaining=0;return;}
+ // Online only: accept a swipe just before landing or recovery. Never
+ // double-jump, skip a fall penalty or queue an input far in advance.
+ if(s.humans&&((r.fall>0&&r.fall<=.14)||(r.roll>0&&r.roll<=.14)||(r.y>0&&r.vy<0&&r.y/-r.vy<.14))){
+  r.bufferedMove=action;r.bufferRemaining=.18;
+ }
+}
 function attack(s:RaceState,attacker:Runner,target:Runner){
  attacker.push=.3;attacker.pushDir=target.lat>=attacker.lat?1:-1;attacker.cooldown=1.05;
  if(attacker.strength>=target.strength){target.slow=Math.max(target.slow,1.5+Math.min(1,(attacker.strength-target.strength)*.12));const a=human(s,attacker.id),t=human(s,target.id);if(a)tell(a,'SHOVE LANDED!');if(t)tell(t,'RIVAL SHOVED YOU!',1);}
@@ -97,8 +106,7 @@ export function stepRace(s:RaceState,dt:number,actions:Action[],onlineActions?:R
  h.calloutTime=Math.max(0,h.calloutTime-dt);h.throwCooldown=Math.max(0,h.throwCooldown-dt);
  for(const action of (s.humans?onlineActions?.[p.id]??[]:actions)){
   if(action==='left'||action==='right')p.lane=clamp(p.lane+(action==='left'?-1:1),0,3);
-  else if(action==='jump')jump(p);
-  else if(action==='roll')roll(p);
+  else if(action==='jump'||action==='roll')jumpOrRoll(s,p,action);
   else if(action==='boost'){if(h.power>=35&&p.boost<=0){h.power-=35;p.boost=2.0;tell(h,'BOOST!',.8);}else if(p.boost<=0)tell(h,'BUILD POWER TO BOOST',1);}
   else if(action==='push'&&p.cooldown<=0&&p.fall<=0){
    const target=s.runners.filter(r=>r.id!==p.id&&!r.finished&&!r.withdrawn&&Math.abs(r.s-p.s)<3&&Math.abs(r.lat-p.lat)<2.65).sort((a,b)=>Math.abs(a.s-p.s)-Math.abs(b.s-p.s))[0];
@@ -115,6 +123,12 @@ export function stepRace(s:RaceState,dt:number,actions:Action[],onlineActions?:R
   if(r.finished){setAnim(r,s.humans?(s.runners.some(o=>o.id!==r.id&&o.finished>0&&(o.finished<r.finished||(o.finished===r.finished&&o.id<r.id)))?'defeat':'victory'):(r.id===0&&currentRank(s)===1?'victory':'idle'),dt,r.lat);continue;}
   r.lastS=r.s;r.age+=dt;r.roll=Math.max(0,r.roll-dt);r.slow=Math.max(0,r.slow-dt);r.fall=Math.max(0,r.fall-dt);r.push=Math.max(0,r.push-dt);r.cooldown=Math.max(0,r.cooldown-dt);r.boost=Math.max(0,r.boost-dt);
   const h=human(s,r.id);if(!h)chooseAI(s,r);
+  if(s.humans&&r.bufferedMove){
+   if((r.bufferRemaining??0)>0){
+    if(r.bufferedMove==='jump'?jump(r):roll(r)){r.bufferedMove=undefined;r.bufferRemaining=0;}
+    else r.bufferRemaining=Math.max(0,(r.bufferRemaining??0)-dt);
+   }else r.bufferedMove=undefined;
+  }
   const oldLat=r.lat;
   r.lat=smooth(r.lat,LANE_CENTERS[r.lane],10,dt);
   const oldY=r.y;

@@ -27,7 +27,7 @@ server.on('upgrade',(req,socket,head)=>{
  // Mobile Android WebView and public website, plus local development.
  const allowed=origin==='https://hurdlerivals.online'||origin==='https://www.hurdlerivals.online'||origin==='https://appassets.androidplatform.net'||/^https:\/\/hurdle-rivals-mobile-test(?:-[a-z0-9.-]+)?\.vercel\.app$/i.test(origin)||(!process.env.RAILWAY_ENVIRONMENT&&/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin));
  if(req.url!='/ws'||(!allowed&&origin!=='')||wss.clients.size>=MAX_CLIENTS){socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');socket.destroy();return;}
- wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws));
+ socket.setNoDelay(true);wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws));
 });
 const send=(ws,msg)=>{if(ws?.readyState===WebSocket.OPEN){if(ws.bufferedAmount>512*1024){ws.terminate();return;}ws.send(typeof msg==='string'?msg:JSON.stringify(msg));}};
 const info=room=>({code:room.code,host:room.host,phase:room.phase,level:room.level,round:room.round,players:room.players.map(p=>({id:p.id,name:p.name,athlete:p.athlete,outfit:p.outfit,connected:!!p.ws,ready:p.ready}))});
@@ -36,9 +36,10 @@ const lobby=room=>broadcast(room,{type:'room',room:info(room)});
 function snapshot(room){
  const race=room.race;
  if(!race)return;
+ room.lastSnapshotTick=room.tick;
  const n=v=>Math.round(v*1000)/1000;
- const runners=race.runners.map(r=>({s:n(r.s),lat:n(r.lat),lane:r.lane,speed:n(r.speed),y:n(r.y),finished:n(r.finished),withdrawn:!!r.withdrawn,anim:{...r.anim,stateTime:n(r.anim.stateTime),speedRatio:n(r.anim.speedRatio),lateralLean:n(r.anim.lateralLean),y:n(r.anim.y),vy:n(r.anim.vy)}}));
- broadcast(room,{type:'state',round:room.round,tick:room.tick,phase:room.phase,time:race.time,countdown:race.countdown,runners,pickups:race.pickups.filter(p=>p.taken).map(p=>p.id),shots:race.shots,resources:race.humans});
+ const runners=race.runners.map(r=>({s:n(r.s),lat:n(r.lat),lane:r.lane,speed:n(r.speed),y:n(r.y),finished:n(r.finished),withdrawn:!!r.withdrawn,vy:n(r.vy),roll:n(r.roll),slow:n(r.slow),fall:n(r.fall),push:n(r.push),pushDir:r.pushDir,cooldown:n(r.cooldown),boost:n(r.boost),age:n(r.age),bufferedMove:r.bufferedMove??null,bufferRemaining:n(r.bufferRemaining??0),anim:{...r.anim,stateTime:n(r.anim.stateTime),speedRatio:n(r.anim.speedRatio),lateralLean:n(r.anim.lateralLean),y:n(r.anim.y),vy:n(r.anim.vy)}}));
+ broadcast(room,{type:'state',round:room.round,tick:room.tick,phase:room.phase,time:race.time,countdown:race.countdown,runners,acks:room.players.map(p=>p.lastInput??0),pickups:race.pickups.filter(p=>p.taken).map(p=>p.id),shots:race.shots,resources:race.humans});
 }
 function removePlayer(room,p){
  sessions.delete(p.token);if(p.ws){p.ws.player=null;p.ws=null;}
@@ -68,7 +69,7 @@ function attach(ws,room,p){
 function join(ws,room,msg){
  if(room.phase!=='lobby')throw Error('This race has already started.');
  if(room.players.length>=8)throw Error('This room is full (8 players).');
- const p={id:randomBytes(8).toString('hex'),token:token(),room,...playerProfile(msg),ws:null,ready:false,actions:[],disconnectedAt:0,left:false};
+ const p={id:randomBytes(8).toString('hex'),token:token(),room,...playerProfile(msg),ws:null,ready:false,actions:[],lastInput:0,lastReceived:0,disconnectedAt:0,left:false};
  room.players.push(p);if(!room.host)room.host=p.id;sessions.set(p.token,p);attach(ws,room,p);
 }
 function finish(room){
@@ -79,6 +80,7 @@ function finish(room){
 function handle(ws,msg){
  if(!msg||typeof msg!=='object'||Array.isArray(msg))return;
  const p=ws.player,room=p?.room;
+ if(msg.type==='ping'&&Number.isFinite(msg.at)){send(ws,{type:'pong',at:msg.at});return;}
  if(msg.type==='resume'){
   if(p)throw Error('Already in a room.');
   const old=sessions.get(msg.token);if(!old||old.left||old.room.code!==msg.code||(!old.ws&&Date.now()-old.disconnectedAt>90000))throw Error('Your room session expired. Join again.');
@@ -104,14 +106,23 @@ function handle(ws,msg){
  if(msg.type==='ready'&&room.phase==='lobby'){p.ready=msg.ready===true;lobby(room);return;}
  if(msg.type==='start'&&p.id===room.host&&room.phase==='lobby'){
   if(room.players.length<2||room.players.some(q=>!q.ws||!q.ready))throw Error('At least two connected, ready players are required.');
-  room.round++;room.tick=0;room.race=createOnlineRace(room.players,room.level);room.phase='loading';room.loadDeadline=Date.now()+60000;room.players.forEach(q=>{q.loaded=false;q.actions=[];});
+  room.round++;room.tick=0;room.race=createOnlineRace(room.players,room.level);room.phase='loading';room.loadDeadline=Date.now()+60000;room.players.forEach(q=>{q.loaded=false;q.actions=[];q.lastInput=0;q.lastReceived=0;});
   lobby(room);snapshot(room);return;
  }
  if(msg.type==='loaded'&&room.phase==='loading'&&msg.round===room.round){
   p.loaded=true;
   if(room.players.every(q=>q.loaded&&q.ws)){room.phase='racing';lobby(room);snapshot(room);}return;
  }
- if(msg.type==='action'&&room.phase==='racing'&&msg.round===room.round&&ACTIONS.has(msg.action)&&p.actions.length<4&&room.race.countdown<=0){p.actions.push(msg.action);return;}
+ if(msg.type==='action'&&room.phase==='racing'&&msg.round===room.round&&ACTIONS.has(msg.action)&&room.race.countdown<=0){
+  // All inputs are still evaluated by the server on its next physics tick.
+  // New clients include a sequence number; older installed APKs remain valid.
+  if(msg.seq!==undefined){
+   if(!Number.isSafeInteger(msg.seq)||msg.seq<=p.lastReceived||msg.seq>p.lastReceived+10000)return;
+   p.lastReceived=msg.seq;
+  }
+  if(p.actions.length<12)p.actions.push(msg.action);
+  return;
+ }
  if(msg.type==='rematch'&&p.id===room.host&&room.phase==='results'){reset(room);return;}
  if(msg.type==='cancel'&&p.id===room.host&&room.phase==='loading'){reset(room);return;}
 }
@@ -126,7 +137,7 @@ wss.on('connection',ws=>{
   if(++count>50)return ws.close(1008,'Too many messages');
   try{handle(ws,JSON.parse(raw.toString()));}catch(e){send(ws,{type:'error',message:e instanceof SyntaxError?'Invalid message':e.message});}
  });
- ws.on('close',()=>{clearTimeout(authTimeout);const p=ws.player;if(p&&p.ws===ws){p.ws=null;p.disconnectedAt=Date.now();p.ready=false;p.actions=[];if(!p.room.players.some(q=>q.ws))p.room.emptySince=Date.now();lobby(p.room);}});
+ ws.on('close',()=>{clearTimeout(authTimeout);const p=ws.player;if(p&&p.ws===ws){p.ws=null;p.disconnectedAt=Date.now();p.ready=false;p.actions=[];p.lastInput=p.lastReceived;if(!p.room.players.some(q=>q.ws))p.room.emptySince=Date.now();lobby(p.room);}});
  send(ws,{type:'hello',protocol:1});
 });
 setInterval(()=>{for(const ws of wss.clients){if(!ws.alive)ws.terminate();else{ws.alive=false;ws.ping();}}},15000).unref();
@@ -138,9 +149,13 @@ setInterval(()=>{
   for(const room of rooms.values()){
    if(room.phase!=='racing')continue;
    const actions=Object.fromEntries(room.players.map((p,i)=>[i,p.actions.splice(0)]));
+   const acted=room.players.some((p,i)=>actions[i].length>0||p.lastInput!==p.lastReceived);
    stepRace(room.race,1/60,[],actions);room.tick++;
+   // Ack only after the input was evaluated (even if blocked by a hurdle,
+   // cooldown or invalid movement). This prevents a local replayed jump.
+   for(const p of room.players)p.lastInput=p.lastReceived;
    if(room.race.runners.every(r=>r.finished||r.withdrawn)||room.race.time>180){finish(room);continue;}
-   if(room.tick%3===0)snapshot(room);
+   if(room.tick%3===0||(acted&&room.tick-(room.lastSnapshotTick??0)>=2))snapshot(room);
   }
  }
 },10).unref();

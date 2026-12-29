@@ -12,7 +12,8 @@ const TAP_MS=300;
 const DOUBLE_TAP_SLOP=60;
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 
-export function createRaceGestures(emit:(action:Action)=>void){
+export function createRaceGestures(emit:(action:Action)=>void,options:{swipePx?:number;doubleTapMs?:number}={}){
+ const swipePx=options.swipePx??SWIPE_PX,doubleTapMs=options.doubleTapMs??DOUBLE_TAP_MS;
  let contact:Contact|null=null;
  let pending:Tap|null=null;
  const flushTap=(send:boolean)=>{
@@ -27,7 +28,7 @@ export function createRaceGestures(emit:(action:Action)=>void){
   c.maxTravel=Math.max(c.maxTravel,Math.hypot(dx,dy));
   // Emit immediately on crossing the threshold, not after finger release.
   // Resolve diagonals by the dominant axis; one gesture = one action.
-  if(Math.max(ax,ay)<SWIPE_PX)return;
+  if(Math.max(ax,ay)<swipePx)return;
   c.swiped=true;
   flushTap(true);
   emit(ax>=ay?(dx<0?'left':'right'):(dy<0?'jump':'roll'));
@@ -44,11 +45,11 @@ export function createRaceGestures(emit:(action:Action)=>void){
    move(id,x,y);
    const c=contact;contact=null;
    if(!c||c.swiped||c.maxTravel>TAP_SLOP||at-c.started>TAP_MS)return;
-   if(pending&&at-pending.at<=DOUBLE_TAP_MS&&distance(pending,{x,y})<=DOUBLE_TAP_SLOP){
+   if(pending&&at-pending.at<=doubleTapMs&&distance(pending,{x,y})<=DOUBLE_TAP_SLOP){
     flushTap(false);emit('boost');return;
    }
    flushTap(true);
-   pending={x,y,at,timer:setTimeout(()=>flushTap(true),DOUBLE_TAP_MS)};
+   pending={x,y,at,timer:setTimeout(()=>flushTap(true),doubleTapMs)};
   },
   cancel(id:number){if(contact?.id===id)contact=null;},
   reset(){contact=null;flushTap(false);},

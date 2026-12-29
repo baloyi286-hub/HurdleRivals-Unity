@@ -22,6 +22,7 @@ try{
  assert.equal((await (await fetch('http://localhost:'+port+'/health')).json()).maxPlayers,8);
  const host=client();await host.next(m=>m.type==='hello');host.send({type:'create',athlete:'john',name:'Host'});
  const joined=await host.next(m=>m.type==='joined');const code=joined.room.code;
+ host.send({type:'ping',at:12345});assert.equal((await host.next(m=>m.type==='pong')).at,12345);
  const all=[host],tickets=[joined];
  for(let i=1;i<8;i++){const c=client();await c.next(m=>m.type==='hello');c.send({type:'join',code,athlete:athletes[i]});tickets.push(await c.next(m=>m.type==='joined'));all.push(c);}
  assert.equal((await host.next(m=>m.type==='room'&&m.room.players.length===8)).room.players.length,8);
@@ -35,12 +36,14 @@ try{
  all[7].send({type:'loaded',round:1});
  await host.next(m=>m.type==='state'&&m.phase==='racing'&&m.countdown===0,6000);
  // Player 2 can steer only their own runner, not spoof another player's identity.
- all[1].send({type:'action',round:1,action:'right',id:tickets[0].id});
- const steer=await host.next(m=>m.type==='state'&&m.runners[1].lane===3);
+ all[1].send({type:'action',round:1,action:'right',seq:1,id:tickets[0].id});
+ const steer=await host.next(m=>m.type==='state'&&m.runners[1].lane===3&&m.acks[1]===1);
  assert.equal(steer.runners[0].lane,1);
- all[1].send({type:'action',round:1,action:'jump'});
- const jumped=await all[7].next(m=>m.type==='state'&&m.runners[1].y>.05);
- assert.ok(jumped.runners[1].y>.05);
+ // Duplicate sequence must be ignored, even when it requests a different action.
+ all[1].send({type:'action',round:1,action:'left',seq:1});
+ all[1].send({type:'action',round:1,action:'jump',seq:2});
+ const jumped=await all[7].next(m=>m.type==='state'&&m.runners[1].y>.05&&m.acks[1]===2);
+ assert.ok(jumped.runners[1].y>.05);assert.equal(jumped.runners[1].lane,3);assert.ok(jumped.runners[1].vy>0);
  // Resume with the private session token while a room is racing.
  all[7].ws.close();await host.next(m=>m.type==='room'&&m.room.players.length===8&&!m.room.players[7].connected);
  const resumed=client();await resumed.next(m=>m.type==='hello');
@@ -50,5 +53,5 @@ try{
  const result=await host.next(m=>m.type==='results',35000);assert.equal(result.results.length,8);assert.equal(result.results[0].rank,1);
  const other=await resumed.next(m=>m.type==='results',5000);assert.deepEqual(result.results,other.results);
  host.send({type:'rematch'});assert.equal((await host.next(m=>m.type==='room'&&m.room.phase==='lobby'&&m.room.round===1)).room.players.length,8);
- console.log('PASS: 8 live sockets, ninth rejected, shared level, load barrier, authoritative isolated action, reconnect, shared rankings, rematch.');
+ console.log('PASS: 8 live sockets, ninth rejected, shared level, load barrier, authoritative isolated action, reconnect, shared rankings, input acknowledgements, duplicate rejection, ping, rematch.');
 }finally{for(const c of clients)c.ws.terminate();server.kill();}

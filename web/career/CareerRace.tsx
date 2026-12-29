@@ -85,14 +85,28 @@ function Projectiles({race}:{race:RaceState}){
  useFrame(()=>{for(let i=0;i<refs.current.length;i++){const mesh=refs.current[i],shot=race.shots[i];if(!mesh)continue;mesh.visible=!!shot;if(!shot)continue;const r=race.runners[shot.target],t=Math.min(1,shot.age/shot.duration);sampleTrack(shot.fromS+(r.s-shot.fromS)*t,shot.fromLat+(r.lat-shot.fromLat)*t,pose);mesh.position.set(pose.x,1.15+Math.sin(Math.PI*t)*.85,pose.z);}});
  return <group>{Array.from({length:8},(_,i)=>i).map(i=><mesh visible={false} key={i} ref={(m:THREE.Mesh|null)=>{refs.current[i]=m;}}><sphereGeometry args={[.20,12,10]}/><meshStandardMaterial color="#22d3ee" emissive="#1aa5bc" emissiveIntensity={.5}/></mesh>)}</group>;
 }
-type Hud={rank:number;progress:number;countdown:number;time:number;balls:number;coins:number;power:number;message:string;next:string;nextDistance:number;speed:number;opponents:{name:string;progress:number;id:number}[]};
-function snapshot(race:RaceState):Hud{const p=race.runners[0],n=nextObstacle(race);return {rank:currentRank(race),progress:p.s/race.spec.distance,countdown:Math.ceil(race.countdown),time:race.time,balls:race.balls,coins:race.coins,power:race.power,message:race.calloutTime>0?race.callout:'',next:n?hazardNames[n.kind]:'',nextDistance:n?Math.round(n.s-p.s):0,speed:Math.round(p.speed*3.6),opponents:race.runners.slice(1).map(r=>({name:r.name,progress:Math.max(0,r.s/race.spec.distance),id:r.id}))};}
-type OnlineControls={frame:(dt:number)=>void;action:(a:Action)=>void;connected:boolean;outfits:Outfit[]};
-function RaceWorld({race,save,paused,queue,onHud,onDone,online}:{race:RaceState;save:CareerSave;paused:boolean;queue:React.MutableRefObject<Action[]>;onHud:(h:Hud)=>void;onDone:(r:RaceResult)=>void;online?:OnlineControls}){
+type Hud={animation:string;height:number;lane:number;rank:number;progress:number;countdown:number;time:number;balls:number;coins:number;power:number;message:string;next:string;nextDistance:number;speed:number;opponents:{name:string;progress:number;id:number}[]};
+function snapshot(race:RaceState):Hud{const p=race.runners[0],n=nextObstacle(race);return {animation:p.anim.animState,height:p.y,lane:p.lane,rank:currentRank(race),progress:p.s/race.spec.distance,countdown:Math.ceil(race.countdown),time:race.time,balls:race.balls,coins:race.coins,power:race.power,message:race.calloutTime>0?race.callout:'',next:n?hazardNames[n.kind]:'',nextDistance:n?Math.round(n.s-p.s):0,speed:Math.round(p.speed*3.6),opponents:race.runners.slice(1).map(r=>({name:r.name,progress:Math.max(0,r.s/race.spec.distance),id:r.id}))};}
+type OnlineControls={frame:(dt:number)=>void;action:(a:Action)=>void;connected:boolean;outfits:Outfit[];loading:boolean;onRenderReady:()=>void;cancel?:()=>void};
+const RaceWorld=React.memo(function RaceWorld({race,save,paused,queue,onHud,onDone,online}:{race:RaceState;save:CareerSave;paused:boolean;queue:React.MutableRefObject<Action[]>;onHud:(h:Hud)=>void;onDone:(r:RaceResult)=>void;online?:OnlineControls}){
  const excitement=useRef(.3),pose=useMemo(createTrackSample,[]),ahead=useMemo(createTrackSample,[]),desired=useMemo(()=>new THREE.Vector3(),[]),look=useMemo(()=>new THREE.Vector3(),[]);
  const hudAccum=useRef(0),finished=useRef(false),cameraReady=useRef(false);
- useFrame(({camera,size},delta)=>{
-  if(online)online.frame(delta);
+ const renderBudget=useRef({elapsed:0,frames:0,fast:0,dpr:1}),warmFrames=useRef(0);
+ useFrame(({camera,size,setDpr},delta)=>{
+  if(online){
+   // Keep the local animation/input loop responsive on lower-end phones.
+   // Dynamically reduce pixel fill only; the same models and track are used.
+   const b=renderBudget.current;b.elapsed+=Math.min(delta,.5);b.frames++;
+   if(b.elapsed>=.8){
+    const fps=b.frames/b.elapsed;
+    if(fps<32&&b.dpr>.65){b.dpr=Math.max(.65,b.dpr-.15);setDpr(b.dpr);b.fast=0;}
+    else if(fps>53&&b.dpr<1){if(++b.fast>=4){b.dpr=Math.min(1,b.dpr+.15);setDpr(b.dpr);b.fast=0;}}
+    else b.fast=0;
+    b.elapsed=0;b.frames=0;
+   }
+   online.frame(delta);
+   if(warmFrames.current<3&&++warmFrames.current===3)online.onRenderReady();
+  }
   else if(!paused&&!race.done){let remain=Math.min(delta,.15),actions=queue.current.splice(0);while(remain>.0001){const dt=Math.min(remain,1/60);stepRace(race,dt,actions);actions=[];remain-=dt;}}
   else queue.current.length=0;
   const p=race.runners[0];sampleTrack(p.s,p.lat,pose);sampleTrack(p.s+8.5,p.lat*.65,ahead);
@@ -104,10 +118,10 @@ function RaceWorld({race,save,paused,queue,onHud,onDone,online}:{race:RaceState;
   if(race.done&&!finished.current){finished.current=true;onDone(race.done);}
  },-1);
  return <>
-  <StadiumEnvironment raceLength={race.spec.distance} excitementRef={excitement} paused={paused} noPhysics/>
+  <StadiumEnvironment raceLength={race.spec.distance} excitementRef={excitement} paused={paused} noPhysics economicalCrowd={!!online}/>
   <CourseObjects race={race}/><RaceRunners race={race} save={save} paused={online?false:paused} onlineOutfits={online?.outfits}/><Projectiles race={race}/>
  </>;
-}
+});
 
 class RaceError extends React.Component<{children:React.ReactNode;onExit:()=>void},{failed:boolean}>{
  state={failed:false};static getDerivedStateFromError(){return {failed:true};}
@@ -128,14 +142,15 @@ export default function CareerRace(props:RaceProps){
 export function LoadedCareerRace({save,level,onDone,onExit,race,online}:RaceProps&{race:RaceState;online?:OnlineControls}){
  const queue=useRef<Action[]>([]),canvas=useRef<HTMLDivElement>(null);
  const [paused,setPaused]=useState(false),[hud,setHud]=useState(()=>snapshot(race)),[confirmExit,setConfirmExit]=useState(false);
- const push=(a:Action)=>{if(paused||race.done||race.countdown>0||race.runners[0].finished)return;if(online){if(online.connected)online.action(a);return;}if(queue.current.length<12)queue.current.push(a);};
- const active=!paused&&hud.countdown===0&&(!online||online.connected)&&!race.runners[0].finished;
+ const push=(a:Action)=>{if(paused||race.done||race.countdown>0||race.runners[0].finished)return;if(online){if(online.connected&&!online.loading)online.action(a);return;}if(queue.current.length<12)queue.current.push(a);};
+ const active=!paused&&hud.countdown===0&&(!online||(online.connected&&!online.loading))&&!race.runners[0].finished;
  const inputRef=useRef({push,active});
  inputRef.current={push,active};
- const gestures=useMemo(()=>createRaceGestures(a=>{if(inputRef.current.active)inputRef.current.push(a);}),[race]);
- useEffect(()=>{if(!active)gestures.reset();return ()=>gestures.reset();},[active,gestures]);
+ const gestures=useMemo(()=>createRaceGestures(a=>{inputRef.current.push(a);},online?{swipePx:18,doubleTapMs:220}:undefined),[race,!!online]);
+ useEffect(()=>{if(!active)gestures.reset();},[active,gestures]);
+ useEffect(()=>()=>gestures.reset(),[gestures]);
  const gestureStart=(e:React.PointerEvent<HTMLDivElement>)=>{
-  if(!active||!e.isPrimary||e.button!==0||(e.target instanceof Element&&e.target.closest('button,input,a,[role="dialog"]')))return;
+  if(!(online?(!paused&&online.connected&&!online.loading&&race.countdown<=0&&!race.runners[0].finished):active)||!e.isPrimary||(e.pointerType==='mouse'&&e.button!==0)||(e.target instanceof Element&&e.target.closest('button,input,a,[role="dialog"]')))return;
   if(gestures.start(e.pointerId,e.clientX,e.clientY,performance.now())){
    e.preventDefault();
    try{e.currentTarget.setPointerCapture(e.pointerId);}catch{}
@@ -150,7 +165,7 @@ export function LoadedCareerRace({save,level,onDone,onExit,race,online}:RaceProp
  useEffect(()=>{const vis=()=>{if(document.hidden)setPaused(true);};document.addEventListener('visibilitychange',vis);return()=>document.removeEventListener('visibilitychange',vis);},[]);
  useEffect(()=>{if(paused)queue.current.length=0;},[paused]);
  const button=(action:Action,label:string,icon:React.ReactNode,extra='')=><button type="button" aria-label={label} className={'hr-control '+extra} onPointerDown={e=>{e.preventDefault();push(action);}} onClick={e=>{if(e.detail===0)push(action);}}>{icon}<span>{label}</span></button>;
- return <div className={'hr-race'+(active?' hr-gestures-active':'')}
+ return <div className={'hr-race'+(active?' hr-gestures-active':'')} data-player-animation={hud.animation} data-player-height={hud.height.toFixed(3)} data-player-lane={hud.lane}
   onPointerDown={gestureStart}
   onPointerMove={e=>gestures.move(e.pointerId,e.clientX,e.clientY)}
   onPointerUp={e=>gestures.end(e.pointerId,e.clientX,e.clientY,performance.now())}
@@ -158,7 +173,7 @@ export function LoadedCareerRace({save,level,onDone,onExit,race,online}:RaceProp
   onLostPointerCapture={e=>gestures.cancel(e.pointerId)}
   onContextMenu={e=>{if(active&&!(e.target instanceof Element&&e.target.closest('button')))e.preventDefault();}}>
   <div className="hr-race-canvas" ref={canvas}>
-   <RaceError onExit={onExit}><Canvas dpr={[1,1.2]} shadows={false} camera={{fov:58,near:.1,far:420,position:[44.8,3,41]}} gl={{antialias:false,powerPreference:'default',alpha:false}} onCreated={({gl})=>{repairCanvas(gl,canvas.current);gl.toneMapping=THREE.ACESFilmicToneMapping;gl.toneMappingExposure=1.1;}}>
+   <RaceError onExit={onExit}><Canvas dpr={online?1:[1,1.2]} shadows={false} camera={{fov:58,near:.1,far:420,position:[44.8,3,41]}} gl={{antialias:false,powerPreference:online?'high-performance':'default',alpha:false}} onCreated={({gl})=>{repairCanvas(gl,canvas.current);gl.toneMapping=THREE.ACESFilmicToneMapping;gl.toneMappingExposure=1.1;}}>
     <color attach="background" args={['#8ad6ff']}/><fog attach="fog" args={['#b9e5ff',75,230]}/>
     <ambientLight intensity={.72}/><hemisphereLight args={['#edf8ff','#9fc286',1.5]}/><directionalLight position={[40,50,20]} intensity={2}/>
     <RaceWorld race={race} save={save} paused={paused} queue={queue} onHud={setHud} onDone={onDone} online={online}/>
@@ -169,7 +184,8 @@ export function LoadedCareerRace({save,level,onDone,onExit,race,online}:RaceProp
     <div className="hr-race-progress"><div className="hr-race-meta"><b>LEVEL {level}</b><span>{Math.round(hud.progress*race.spec.distance)} / {race.spec.distance} m</span></div><div className="hr-progress-track"><i style={{width:(hud.progress*100)+'%'}}/>{hud.opponents.map(o=><span title={o.name} key={o.id} style={{left:(o.progress*100)+'%',background:rivalColors[o.id-1]}}/>)}<em style={{left:(Math.max(0,hud.progress)*100)+'%'}}/></div></div>
     <div className="hr-race-currency"><Coins size={18}/>{hud.coins}<Target size={18}/>{hud.balls}</div><button className="hr-icon-button" aria-label={online?"Race menu":"Pause race"} onClick={()=>setPaused(true)}><Pause size={20}/></button>
   </div>
-  {hud.countdown>0&&<div className="hr-countdown">{hud.countdown}</div>}
+  {hud.countdown>0&&!online?.loading&&<div className="hr-countdown">{hud.countdown}</div>}
+  {online?.loading&&<div className="hr-overlay"><div className="hr-modal" role="dialog" aria-label="Preparing race"><h2>Preparing the race</h2><p>Waiting for every phone's 3D scene to be ready.</p><div className="hr-model-spinner" style={{alignSelf:'center'}}/>{online.cancel&&<button className="hr-secondary" onClick={online.cancel}>Cancel start</button>}<button className="hr-secondary" onClick={onExit}>Leave room</button></div></div>}
   {online&&!online.connected&&<div className="hr-online-banner">Reconnecting… race continues</div>}
   {online&&race.runners[0].finished>0&&<div className="hr-online-banner">Finished! Waiting for other runners…</div>}
   {hud.message&&hud.countdown===0&&<div className="hr-callout">{hud.message}</div>}
