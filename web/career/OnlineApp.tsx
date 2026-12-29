@@ -15,7 +15,7 @@ const ENDPOINT=import.meta.env.VITE_MULTIPLAYER_WS||(location.hostname==='localh
 const SESSION_KEY='hurdle-rivals-online-v1';
 type Profile={id:string;name:string;athlete:AthleteId;outfit:Outfit;connected:boolean;ready:boolean};
 type Room={code:string;host:string;phase:'lobby'|'loading'|'racing'|'results';level:number;round:number;players:Profile[]};
-type State={type:'state';round:number;tick:number;phase:Room['phase'];time:number;countdown:number;runners:Omit<Runner,'seen'>[];pickups:number[];shots:Shot[];resources:Record<number,RaceResources>};
+type State={type:'state';round:number;tick:number;phase:Room['phase'];time:number;countdown:number;runners:Pick<Runner,'s'|'lat'|'lane'|'speed'|'y'|'finished'|'withdrawn'|'anim'>[];pickups:number[];shots:Shot[];resources:Record<number,RaceResources>};
 type Result={id:string;name:string;athlete:AthleteId;time:number|null;distance:number;rank:number};
 type Session={id:string;code:string;token:string};
 const getSession=():Session|null=>{try{return JSON.parse(sessionStorage.getItem(SESSION_KEY)||'null');}catch{return null;}};

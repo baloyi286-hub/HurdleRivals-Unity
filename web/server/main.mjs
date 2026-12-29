@@ -29,14 +29,15 @@ server.on('upgrade',(req,socket,head)=>{
  if(req.url!='/ws'||(!allowed&&origin!=='')||wss.clients.size>=MAX_CLIENTS){socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');socket.destroy();return;}
  wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws));
 });
-const send=(ws,msg)=>{if(ws?.readyState===WebSocket.OPEN){if(ws.bufferedAmount>512*1024){ws.terminate();return;}ws.send(JSON.stringify(msg));}};
+const send=(ws,msg)=>{if(ws?.readyState===WebSocket.OPEN){if(ws.bufferedAmount>512*1024){ws.terminate();return;}ws.send(typeof msg==='string'?msg:JSON.stringify(msg));}};
 const info=room=>({code:room.code,host:room.host,phase:room.phase,level:room.level,round:room.round,players:room.players.map(p=>({id:p.id,name:p.name,athlete:p.athlete,outfit:p.outfit,connected:!!p.ws,ready:p.ready}))});
-const broadcast=(room,msg)=>room.players.forEach(p=>send(p.ws,msg));
+const broadcast=(room,msg)=>{const data=JSON.stringify(msg);room.players.forEach(p=>send(p.ws,data));};
 const lobby=room=>broadcast(room,{type:'room',room:info(room)});
 function snapshot(room){
  const race=room.race;
  if(!race)return;
- const runners=race.runners.map(({seen,...r})=>r);
+ const n=v=>Math.round(v*1000)/1000;
+ const runners=race.runners.map(r=>({s:n(r.s),lat:n(r.lat),lane:r.lane,speed:n(r.speed),y:n(r.y),finished:n(r.finished),withdrawn:!!r.withdrawn,anim:{...r.anim,stateTime:n(r.anim.stateTime),speedRatio:n(r.anim.speedRatio),lateralLean:n(r.anim.lateralLean),y:n(r.anim.y),vy:n(r.anim.vy)}}));
  broadcast(room,{type:'state',round:room.round,tick:room.tick,phase:room.phase,time:race.time,countdown:race.countdown,runners,pickups:race.pickups.filter(p=>p.taken).map(p=>p.id),shots:race.shots,resources:race.humans});
 }
 function removePlayer(room,p){
