@@ -3,6 +3,7 @@ import {Canvas,useFrame} from '@react-three/fiber';
 import * as THREE from 'three';
 import {ArrowLeft,ArrowRight,ArrowUp,Pause,Play,Zap,Coins,Target,RotateCw,Hand,Flag,ChevronDown} from 'lucide-react';
 import {RiggedAthleteCharacter} from '../components/RiggedAthleteCharacter';
+import {defaultOutfit} from './athletes';
 import {StadiumEnvironment} from '../components/StadiumEnvironment';
 import {createTrackSample,sampleTrack,LANE_CENTERS} from '../trackMath';
 import {createRace,currentRank,nextObstacle,stepRace,type RaceState,type Action,type Runner} from './engine';
@@ -25,7 +26,7 @@ function RaceRunners({race,save,paused}:{race:RaceState;save:CareerSave;paused:b
  const pose=useMemo(createTrackSample,[]);
  const outfits=useMemo(()=>race.runners.map(r=>{
   if(r.id===0)return save.athletes[save.selected].outfit;
-  return {shirt:rivalColors[(r.id-1)%rivalColors.length],pants:'#243248'};
+  return defaultOutfit(r.athlete);
  }),[race,save]);
  const animRefs=useMemo(()=>race.runners.map(r=>({current:r.anim})),[race]);
  useFrame(()=>{

@@ -1,6 +1,7 @@
 import {getLevel,stats,type CareerSave,type LevelSpec,type ObstacleKind,type RaceResult} from './progression';
 import type {AthleteAnimState,AthleteId,RunnerAnimData} from '../types';
 import {LANE_CENTERS} from '../trackMath';
+import {ATHLETE_IDS,athleteName} from './athletes';
 export type Action='left'|'right'|'jump'|'roll'|'push'|'throw'|'boost';
 export type RaceObstacle={id:number;s:number;lane:number;kind:ObstacleKind};
 export type Pickup={id:number;s:number;lane:number;kind:'coin'|'ball';taken:boolean};
@@ -34,9 +35,10 @@ function runner(id:number,athlete:AthleteId,name:string,lane:number,s:number,max
  return {id,athlete,name,s,lat:LANE_CENTERS[lane],lane,speed:0,maxSpeed,strength,y:0,vy:0,roll:0,slow:0,fall:0,push:0,pushDir:1,cooldown:0,boost:0,finished:0,seen:new Set(),anim:anim(),age:0,nextDecision:0,lastS:s};
 }
 export function createRace(save:CareerSave,level:number):RaceState{
- const spec=getLevel(level),st=stats(save),p=runner(0,save.selected,save.name.trim()||(save.selected==='john'?'John':'Mary'),1,0,st.maxSpeed,st.pushStrength);
+ const spec=getLevel(level),st=stats(save),p=runner(0,save.selected,save.name.trim()||athleteName(save.selected),1,0,st.maxSpeed,st.pushStrength);
+ const available=ATHLETE_IDS.filter(id=>id!==p.athlete);
  const rivals=Array.from({length:spec.opponents},(_,i)=>{
-  const lane=[2,0,3,1,2,0,3][i];return runner(i+1,i%2===0?(p.athlete==='john'?'mary':'john'):p.athlete,['Riley','Kai','Nova','Jules','Mika','Alex','Sam'][i],lane,i<3?0:-2.4-Math.floor((i-3)/4)*2.4,spec.aiSpeed+(i%3)*0.27,spec.aiStrength+(i%3===2?1:0));
+  const lane=[2,0,3,1,2,0,3][i],athlete=available[i];return runner(i+1,athlete,athleteName(athlete),lane,i<3?0:-2.4-Math.floor((i-3)/4)*2.4,spec.aiSpeed+(i%3)*0.27,spec.aiStrength+(i%3===2?1:0));
  });
  return {spec,time:0,countdown:3,runners:[p,...rivals],...course(spec),shots:[],coins:0,balls:0,clears:0,power:28,callout:'',calloutTime:0,done:null,nextShot:0,random:rng(level*9127),throwCooldown:0};
 }

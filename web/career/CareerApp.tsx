@@ -6,10 +6,10 @@ import {RiggedAthleteCharacter} from '../components/RiggedAthleteCharacter';
 import type {AthleteId,RunnerAnimData} from '../types';
 import CareerRace,{repairCanvas} from './CareerRace';
 import {GEAR,LEVEL_COUNT,MAX_STAT,XP_PER_LEVEL,getLevel,loadCareer,storeCareer,stats,statLevel,purchase,train,recordRace,type CareerSave,type RaceResult,type Outfit,type Stat,type GearSlot} from './progression';
+import {ATHLETE_IDS,athleteName,defaultOutfit} from './athletes';
 import './career.css';
 
 type Tab='race'|'athletes'|'training'|'shop';
-const athleteName=(id:AthleteId)=>id==='john'?'John':'Mary';
 const hazards={hurdle:'Hurdles',roll:'Roll bars',fire:'Fire lanes',trap:'Traps'};
 const ordinal=(n:number)=>n===1?'1st':n===2?'2nd':n===3?'3rd':n+'th';
 const clock=(s:number)=>Math.floor(s/60)+':'+(s%60).toFixed(1).padStart(4,'0');
@@ -69,8 +69,8 @@ function RaceMenu({save,selected,setSelected,onStart}:{save:CareerSave;selected:
 }
 function AthletesMenu({save,update}:{save:CareerSave;update:(fn:(s:CareerSave)=>CareerSave)=>void}){
  const id=save.selected,a=save.athletes[id];
- return <div className="hr-athlete-grid"><div className="hr-panel hr-athlete-card"><div className="hr-athlete-tabs">{(['john','mary'] as AthleteId[]).map(k=><button key={k} className={id===k?'hr-selected':''} onClick={()=>update(s=>({...s,selected:k}))}>{athleteName(k)}{id===k&&<Check size={16}/>}</button>)}</div><AthletePreview athlete={id} outfit={a.outfit}/><StatPanel save={save}/></div>
- <div className="hr-panel hr-customize"><h2>Customize {athleteName(id)}</h2><div className="hr-color-groups">{(Object.keys(palette) as (keyof Outfit)[]).map(k=><div key={k} className="hr-color-row"><strong>{k==='shirt'?'Jersey':k==='pants'?'Legwear':k==='shoes'?'Shoe color':k==='skin'?'Skin tone':'Hair'}</strong><div className="hr-swatches">{palette[k].map(color=><button key={color} type="button" title={color} aria-label={k+' '+color} style={{background:color}} className={a.outfit[k]===color?'hr-swatch hr-swatch-active':'hr-swatch'} onClick={()=>update(s=>({...s,athletes:{...s.athletes,[id]:{...s.athletes[id],outfit:{...s.athletes[id].outfit,[k]:color}}}}))}>{a.outfit[k]===color&&<Check size={15}/>}</button>)}</div></div>)}</div><label className="hr-name-label">Runner name<input maxLength={20} placeholder={athleteName(id)} value={save.name} onChange={e=>update(s=>({...s,name:e.target.value.slice(0,20)}))}/></label></div></div>;
+ return <div className="hr-athlete-grid"><div className="hr-panel hr-athlete-card"><div className="hr-section-title hr-roster-heading"><h2>Select athlete</h2><span>8 runners</span></div><div className="hr-athlete-tabs hr-roster-grid">{ATHLETE_IDS.map(k=><button key={k} type="button" aria-label={'Select '+athleteName(k)} aria-pressed={id===k} className={id===k?'hr-selected':''} onClick={()=>update(s=>({...s,selected:k}))}><img src={new URL('portraits/'+k+'.png',document.baseURI).href} alt=""/><span>{athleteName(k)}</span>{id===k&&<Check className="hr-roster-check" size={15}/>}</button>)}</div><AthletePreview athlete={id} outfit={a.outfit}/><StatPanel save={save}/></div>
+ <div className="hr-panel hr-customize"><h2>Customize {athleteName(id)}</h2><div className="hr-color-groups">{(Object.keys(palette) as (keyof Outfit)[]).map(k=><div key={k} className="hr-color-row"><strong>{k==='shirt'?'Jersey':k==='pants'?'Legwear':k==='shoes'?'Shoe color':k==='skin'?'Skin tone':'Hair'}</strong><div className="hr-swatches">{[...new Set([defaultOutfit(id)[k],...palette[k]])].map(color=><button key={color} type="button" title={color} aria-label={k+' '+color} style={{background:color}} className={a.outfit[k]===color?'hr-swatch hr-swatch-active':'hr-swatch'} onClick={()=>update(s=>({...s,athletes:{...s.athletes,[id]:{...s.athletes[id],outfit:{...s.athletes[id].outfit,[k]:color}}}}))}>{a.outfit[k]===color&&<Check size={15}/>}</button>)}</div></div>)}</div><label className="hr-name-label">Runner name<input maxLength={20} placeholder={athleteName(id)} value={save.name} onChange={e=>update(s=>({...s,name:e.target.value.slice(0,20)}))}/></label></div></div>;
 }
 function TrainingMenu({save,onTrain}:{save:CareerSave;onTrain:(stat:Stat)=>void}){
  const a=save.athletes[save.selected],st=stats(save);

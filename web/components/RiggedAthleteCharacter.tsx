@@ -6,6 +6,7 @@ import {clone} from 'three/examples/jsm/utils/SkeletonUtils.js';
 import {getConfig} from '../constants';
 import type {AthleteId, RunnerAnimData} from '../types';
 import type {Outfit} from '../career/progression';
+import {ATHLETES} from '../career/athletes';
 import {AthleteCharacter, type AthleteCharacterProps} from './AthleteCharacter';
 
 // The existing runner group continues to own the track position, facing and
@@ -14,7 +15,7 @@ const assets = new Map<AthleteId, Promise<GLTF>>();
 function loadRunner(athlete: AthleteId): Promise<GLTF> {
   const cached = assets.get(athlete);
   if (cached) return cached;
-  const filename = athlete === 'john' ? 'John.glb' : 'Mary.glb';
+  const filename = ATHLETES[athlete].file;
   const url = new URL(`models/${filename}`, document.baseURI).href;
   // Playground's legacy ambient declaration omits Loader's inherited methods.
   const loader = new GLTFLoader() as unknown as {loadAsync(url: string): Promise<GLTF>};
@@ -67,7 +68,7 @@ function AnimatedModel({gltf, animRef, castShadow = true, paused = false, outfit
     const customMaterials: any[] = [];
     const recolor = (original: any) => {
       const name=String(original.name ?? '');
-      const color = name.startsWith('Skin |') ? outfit?.skin : /Rich chestnut|Midnight indigo/.test(name) ? outfit?.hair : name.startsWith('Training top |') ? outfit?.shirt : name.startsWith('Legwear |') ? outfit?.pants : name==='Shoe upper' ? outfit?.shoes : undefined;
+      const color = name.startsWith('Skin |') ? outfit?.skin : (/Rich chestnut|Midnight indigo/.test(name)||name.startsWith('Hair |')) ? outfit?.hair : name.startsWith('Training top |') ? outfit?.shirt : name.startsWith('Legwear |') ? outfit?.pants : name==='Shoe upper' ? outfit?.shoes : undefined;
       if (!color || !original.color) return original;
       const material=original.clone();material.color.set(color);customMaterials.push(material);return material;
     };
@@ -174,7 +175,7 @@ export const RiggedAthleteCharacter = forwardRef<THREE.Group, AthleteCharacterPr
         {asset?.athlete === athlete ? (
           <AnimatedModel key={athlete} gltf={asset.gltf} animRef={animRef} castShadow={castShadow} paused={paused} outfit={outfit} />
         ) : (
-          <AthleteCharacter athlete={athlete} animRef={animRef} castShadow={castShadow} isPlayer={isPlayer} />
+          <AthleteCharacter athlete={ATHLETES[athlete].fallback} animRef={animRef} castShadow={castShadow} isPlayer={isPlayer} />
         )}
       </group>
     );
