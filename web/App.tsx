@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import QRCode from 'qrcode';
+import {useRunnerAssets} from './components/runnerAssets';
 import {
   AthletePortrait,
   VerticalPowerMeter,
@@ -69,6 +70,7 @@ const DEFAULT_HUD: RaceHudSnapshot = {
 export default function App({initialMultiplayer=false,onCareer}:{initialMultiplayer?:boolean;onCareer?:()=>void}={}) {
   // --- PLAYGROUND SDK INTEGRATION ---
   const {sdk, isReady} = usePlayground();
+  const models=useRunnerAssets(['john','mary']);
   const isMobile = useIsMobile();
   const sharedInputRef = useRef<InputSnapshot>(createInitialInputSnapshot());
   const touchRef = useRef(createTouchState());
@@ -78,6 +80,7 @@ export default function App({initialMultiplayer=false,onCareer}:{initialMultipla
   const {initialLevel, initialScore, persistenceEnabled, autoStartPending} =
     usePlaygroundResume({
       isReady,
+      assetsReady:models.ready,
       onAutoStart: () => {
         if (gameStateRef.current.status === 'START') {
           initGame();
@@ -269,6 +272,7 @@ export default function App({initialMultiplayer=false,onCareer}:{initialMultipla
   // --- Game Init / Run Control ---
   const startRun = useCallback(
     (level: number, score: number) => {
+      if(!models.ready)return;
       const clampedLevel = Math.min(TOTAL_LEVELS, Math.max(1, level));
       levelStartScoreRef.current = score;
       prevLevelRef.current = clampedLevel;
@@ -295,7 +299,7 @@ export default function App({initialMultiplayer=false,onCareer}:{initialMultipla
         sdk.startGame();
       }
     },
-    [sdk, selectedAthlete],
+    [sdk, selectedAthlete, models.ready],
   );
 
   // START and TRY AGAIN
@@ -630,7 +634,7 @@ export default function App({initialMultiplayer=false,onCareer}:{initialMultipla
       </div>
 
       {/* START SCREEN MODAL (mounted at root, fits 800x360 & 844x390 cleanly) */}
-      {gameState.status === 'START' && !autoStartPending && !isHowToPlayOpen && (
+      {gameState.status === 'START' && (!autoStartPending||models.failed) && !isHowToPlayOpen && (
         <MenuOverlay tone="neutral" zIndex={40}>
           <div className="w-full max-w-md min-w-0 flex flex-col items-center bg-slate-900 border-4 border-amber-400 rounded-2xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
             <h1
@@ -713,12 +717,13 @@ export default function App({initialMultiplayer=false,onCareer}:{initialMultipla
             <div className="w-full grid grid-cols-1 [@media(max-height:450px)]:grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={initGame}
+                onClick={models.failed?models.retry:initGame}
+                disabled={!models.ready&&!models.failed}
                 autoFocus
                 data-testid="start-button"
                 className="w-full min-h-[48px] px-4 py-2.5 [@media(max-height:450px)]:py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-base sm:text-lg [@media(max-height:450px)]:text-sm border-2 border-white shadow-lg flex items-center justify-center gap-2">
                 <Play size={20} />
-                START RACE
+                {models.failed?'RETRY LOADING':models.ready?'START RACE':'LOADING ATHLETES…'}
               </button>
               <button
                 type="button"

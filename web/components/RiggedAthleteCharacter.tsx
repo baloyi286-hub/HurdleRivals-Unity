@@ -1,32 +1,16 @@
 import {useFrame} from '@react-three/fiber';
-import React, {forwardRef, useEffect, useMemo, useRef, useState} from 'react';
+import React, {forwardRef, useEffect, useMemo, useRef} from 'react';
 import * as THREE from 'three';
-import {GLTFLoader, type GLTF} from 'three/examples/jsm/loaders/GLTFLoader.js';
+import {type GLTF} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {clone} from 'three/examples/jsm/utils/SkeletonUtils.js';
 import {getConfig} from '../constants';
 import type {AthleteId, RunnerAnimData} from '../types';
 import type {Outfit} from '../career/progression';
-import {ATHLETES} from '../career/athletes';
-import {AthleteCharacter, type AthleteCharacterProps} from './AthleteCharacter';
+import {getRunner,useRunnerAssets} from './runnerAssets';
+import {type AthleteCharacterProps} from './AthleteCharacter';
 
 // The existing runner group continues to own the track position, facing and
 // jump physics. The imported skeleton drives only the character's visual pose.
-const assets = new Map<AthleteId, Promise<GLTF>>();
-function loadRunner(athlete: AthleteId): Promise<GLTF> {
-  const cached = assets.get(athlete);
-  if (cached) return cached;
-  const filename = ATHLETES[athlete].file;
-  const url = new URL(`models/${filename}`, document.baseURI).href;
-  // Playground's legacy ambient declaration omits Loader's inherited methods.
-  const loader = new GLTFLoader() as unknown as {loadAsync(url: string): Promise<GLTF>};
-  const promise = loader.loadAsync(url).catch((error) => {
-    assets.delete(athlete);
-    throw error;
-  });
-  assets.set(athlete, promise);
-  return promise;
-}
-
 type Clip = 'Idle' | 'Crouch' | 'Run' | 'Jump' | 'Land' | 'PushLeft' |
   'PushRight' | 'Roll' | 'Stumble' | 'Fall' | 'Getup' | 'Victory' | 'Defeat';
 
@@ -154,29 +138,12 @@ function AnimatedModel({gltf, animRef, castShadow = true, paused = false, outfit
 }
 
 export const RiggedAthleteCharacter = forwardRef<THREE.Group, AthleteCharacterProps & {paused?: boolean; outfit?: Partial<Outfit>}>(
-  function RiggedAthleteCharacter({athlete, animRef, castShadow, isPlayer, paused, outfit}, ref) {
-    const [asset, setAsset] = useState<{athlete: AthleteId; gltf: GLTF} | null>(null);
-    useEffect(() => {
-      let cancelled = false;
-      loadRunner(athlete).then((gltf) => {
-        if (!cancelled) {
-          setAsset({athlete, gltf});
-          console.info('[HurdleRivals] Rigged athlete ready:', athlete, gltf.animations.map(a => a.name).join(', '));
-        }
-      }).catch((error) => {
-        // A late, missing or unsupported asset must never turn the entire canvas blank.
-        if (!cancelled) console.warn('[HurdleRivals] Runner asset unavailable; retaining original character:', athlete, error);
-      });
-      return () => { cancelled = true; };
-    }, [athlete]);
-
+  function RiggedAthleteCharacter({athlete, animRef, castShadow, paused, outfit}, ref) {
+    useRunnerAssets([athlete]);
+    const asset=getRunner(athlete);
     return (
       <group ref={ref}>
-        {asset?.athlete === athlete ? (
-          <AnimatedModel key={athlete} gltf={asset.gltf} animRef={animRef} castShadow={castShadow} paused={paused} outfit={outfit} />
-        ) : (
-          <AthleteCharacter athlete={ATHLETES[athlete].fallback} animRef={animRef} castShadow={castShadow} isPlayer={isPlayer} />
-        )}
+        {asset&&<AnimatedModel key={athlete} gltf={asset} animRef={animRef} castShadow={castShadow} paused={paused} outfit={outfit} />}
       </group>
     );
   }

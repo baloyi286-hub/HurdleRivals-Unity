@@ -3,6 +3,7 @@ import {Canvas,useFrame} from '@react-three/fiber';
 import * as THREE from 'three';
 import {ArrowLeft,ArrowRight,ArrowUp,Pause,Play,Zap,Coins,Target,RotateCw,Hand,Flag,ChevronDown} from 'lucide-react';
 import {RiggedAthleteCharacter} from '../components/RiggedAthleteCharacter';
+import {useRunnerAssets} from '../components/runnerAssets';
 import {defaultOutfit} from './athletes';
 import {StadiumEnvironment} from '../components/StadiumEnvironment';
 import {createTrackSample,sampleTrack,LANE_CENTERS} from '../trackMath';
@@ -109,8 +110,19 @@ class RaceError extends React.Component<{children:React.ReactNode;onExit:()=>voi
  state={failed:false};static getDerivedStateFromError(){return {failed:true};}
  render(){return this.state.failed?<div className="hr-race-error"><h2>3D renderer unavailable</h2><p>Try reloading in a browser with WebGL enabled.</p><button className="hr-primary" onClick={this.props.onExit}>Back to career</button></div>:this.props.children;}
 }
-export default function CareerRace({save,level,onDone,onExit}:{save:CareerSave;level:number;onDone:(r:RaceResult)=>void;onExit:()=>void}){
+type RaceProps={save:CareerSave;level:number;onDone:(r:RaceResult)=>void;onExit:()=>void};
+export default function CareerRace(props:RaceProps){
+ const {save,level,onExit}=props;
  const race=useMemo(()=>createRace(save,level),[level,save]);
+ const ids=race.runners.map(r=>r.athlete);
+ const assets=useRunnerAssets(ids);
+ useEffect(()=>{if(assets.ready)return;const back=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();onExit();}};window.addEventListener('keydown',back);return()=>window.removeEventListener('keydown',back);},[assets.ready,onExit]);
+ // Do not mount the simulated race or start its countdown before every model
+ // has been downloaded and parsed. Never substitute a different runner.
+ if(!assets.ready)return <div className="hr-race-preload"><section className="hr-panel hr-preload-panel" role="status" aria-live="polite"><div className="hr-preload-portraits">{ids.map(id=><img key={id} alt="" src={new URL('portraits/'+id+'.png',document.baseURI).href}/>)}</div><h1>{assets.failed?'Unable to load the race':'Preparing the race'}</h1><p>{assets.failed?'Check your connection and retry.':assets.readyCount+' / '+ids.length+' athletes ready'}</p><div className="hr-progress-track"><i style={{width:100*assets.readyCount/ids.length+'%'}}/></div>{assets.failed&&<button className="hr-primary" onClick={assets.retry}>Retry loading</button>}<button className="hr-secondary" onClick={onExit}>Back to career</button></section></div>;
+ return <LoadedCareerRace {...props} race={race}/>;
+}
+function LoadedCareerRace({save,level,onDone,onExit,race}:RaceProps&{race:RaceState}){
  const queue=useRef<Action[]>([]),canvas=useRef<HTMLDivElement>(null);
  const [paused,setPaused]=useState(false),[hud,setHud]=useState(()=>snapshot(race)),[confirmExit,setConfirmExit]=useState(false);
  const push=(a:Action)=>{if(!paused&&!race.done&&race.countdown<=0&&queue.current.length<12)queue.current.push(a);};

@@ -3,6 +3,8 @@ import {Canvas,useFrame} from '@react-three/fiber';
 import {ArrowLeft,ArrowRight,Check,ChevronRight,Coins,Dumbbell,Flame,Flag,Lock,Play,RotateCw,ShoppingBag,Target,Trophy,Users,Zap,UserRound,Footprints,Hand} from 'lucide-react';
 import * as THREE from 'three';
 import {RiggedAthleteCharacter} from '../components/RiggedAthleteCharacter';
+import {useRunnerAssets,prefetchRunner,prefetchRunners,loadRunner,runnerStatus} from '../components/runnerAssets';
+import {createRace} from './engine';
 import type {AthleteId,RunnerAnimData} from '../types';
 import CareerRace,{repairCanvas} from './CareerRace';
 import {GEAR,LEVEL_COUNT,MAX_STAT,XP_PER_LEVEL,getLevel,loadCareer,storeCareer,stats,statLevel,purchase,train,recordRace,type CareerSave,type RaceResult,type Outfit,type Stat,type GearSlot} from './progression';
@@ -29,10 +31,11 @@ function PreviewSpin({athlete,outfit,animation}:{athlete:AthleteId;outfit:Outfit
 class PreviewBoundary extends React.Component<{children:React.ReactNode},{failed:boolean}>{state={failed:false};static getDerivedStateFromError(){return {failed:true};}render(){return this.state.failed?<div className="hr-preview-fallback">3D preview unavailable</div>:this.props.children;}}
 function AthletePreview({athlete,outfit,animation='idle'}:{athlete:AthleteId;outfit:Outfit;animation?:RunnerAnimData['animState']}){
  const wrap=useRef<HTMLDivElement>(null);
- return <div className="hr-athlete-preview" ref={wrap}><PreviewBoundary><Canvas camera={{position:[0,1.12,3.5],fov:39,near:.1,far:15}} dpr={[1,1.2]} gl={{antialias:false,alpha:true,powerPreference:'default'}} onCreated={({gl,camera})=>{repairCanvas(gl,wrap.current);camera.lookAt(0,.98,0);gl.toneMapping=THREE.ACESFilmicToneMapping;gl.toneMappingExposure=1.12;}}>
+ const assets=useRunnerAssets([athlete]);
+ return <div className="hr-athlete-preview" ref={wrap} data-athlete={athlete} data-model-state={assets.ready?'ready':assets.failed?'error':'loading'}><PreviewBoundary><Canvas camera={{position:[0,1.12,3.5],fov:39,near:.1,far:15}} dpr={[1,1.2]} gl={{antialias:false,alpha:true,powerPreference:'default'}} onCreated={({gl,camera})=>{repairCanvas(gl,wrap.current);camera.lookAt(0,.98,0);gl.toneMapping=THREE.ACESFilmicToneMapping;gl.toneMappingExposure=1.12;}}>
   <ambientLight intensity={1.5}/><directionalLight position={[2,4,4]} intensity={2.4}/><directionalLight position={[-3,2,-2]} intensity={1.1} color="#ffd9b4"/><PreviewSpin athlete={athlete} outfit={outfit} animation={animation}/>
   <mesh rotation={[-Math.PI/2,0,0]} position={[0,-.015,0]}><circleGeometry args={[.72,40]}/><meshStandardMaterial color="#374151" roughness={.7}/></mesh>
- </Canvas></PreviewBoundary><div className="hr-preview-caption">{athleteName(athlete)}</div></div>;
+ </Canvas></PreviewBoundary>{!assets.ready&&<div className="hr-athlete-loading" role="status" aria-live="polite"><img src={new URL('portraits/'+athlete+'.png',document.baseURI).href} alt={athleteName(athlete)}/><span>{assets.failed?'Could not load the 3D model':'Loading '+athleteName(athlete)+'…'}</span>{assets.failed?<button className="hr-secondary" onClick={assets.retry}>Retry</button>:<i className="hr-model-spinner"/>}</div>}<div className="hr-preview-caption">{athleteName(athlete)}</div></div>;
 }
 function StatBar({label,value,xp,bonus}:{label:string;value:number;xp:number;bonus:number}){
  return <div className="hr-stat"><div><span>{label}</span><b>LV {value}{bonus>0&&<small> +{bonus}</small>}</b></div><div className="hr-stat-track"><i style={{width:(value===MAX_STAT?100:(xp%XP_PER_LEVEL))+'%'}}/></div><small>{value===MAX_STAT?'MAX LEVEL':(xp%XP_PER_LEVEL)+' / '+XP_PER_LEVEL+' XP'}</small></div>;
@@ -45,12 +48,13 @@ function TrainingDrill({save,stat,onCancel,onComplete}:{save:CareerSave;stat:Sta
  const [attempts,setAttempts]=useState(0),[hits,setHits]=useState(0),[feedback,setFeedback]=useState(''),[animation,setAnimation]=useState<RunnerAnimData['animState']>('idle');
  const meter=useRef<HTMLDivElement>(null),position=useRef(0),start=useRef(performance.now()),last=useRef(-1000),timer=useRef<number|null>(null),done=useRef(false);
  const athlete=save.selected;
+ const model=useRunnerAssets([athlete]);
  useEffect(()=>{let raf=0;const tick=(now:number)=>{const period=stat==='speed'?1300:1750;const frac=((now-start.current)%period)/period;position.current=frac<.5?frac*2:2-frac*2;if(meter.current)meter.current.style.left=(position.current*100)+'%';raf=requestAnimationFrame(tick);};raf=requestAnimationFrame(tick);return()=>{cancelAnimationFrame(raf);if(timer.current!==null)window.clearTimeout(timer.current);};},[stat]);
  const rep=()=>{if(done.current||performance.now()-last.current<380)return;last.current=performance.now();const success=position.current>=.33&&position.current<=.68;const a=attempts+1,h=hits+(success?1:0);setAttempts(a);setHits(h);setFeedback(success?'PERFECT REP!':'KEEP PRACTISING');setAnimation(stat==='speed'?'run':'push');if(timer.current!==null)clearTimeout(timer.current);timer.current=window.setTimeout(()=>setAnimation('idle'),420);if(a>=8){done.current=true;onComplete(h,a);}};
  return <div className="hr-training-active">
   <button className="hr-text-button" onClick={onCancel}><ArrowLeft size={16}/> Training ground</button>
   <div className="hr-drill-grid"><AthletePreview athlete={athlete} outfit={save.athletes[athlete].outfit} animation={animation}/>
-   <div className="hr-panel hr-drill"><h2>{stat==='speed'?'Sprint drill':'Strength drill'}</h2><p>Tap when the marker enters the green zone.</p><div className="hr-rep-row">{Array.from({length:8},(_,i)=><i key={i} className={i<attempts?'hr-rep-done':''}/>)}</div><div className="hr-timing"><div className="hr-timing-zone"/><div className="hr-timing-marker" ref={meter}/></div><div className="hr-drill-feedback">{feedback||'Ready'}</div><div className="hr-flex"><b>{attempts}/8 reps</b><b>{hits} perfect</b></div><button className="hr-primary" onClick={rep}>{stat==='speed'?<Zap size={20}/>:<Dumbbell size={20}/>} {stat==='speed'?'SPRINT':'POWER REP'}</button></div>
+   <div className="hr-panel hr-drill"><h2>{stat==='speed'?'Sprint drill':'Strength drill'}</h2><p>Tap when the marker enters the green zone.</p><div className="hr-rep-row">{Array.from({length:8},(_,i)=><i key={i} className={i<attempts?'hr-rep-done':''}/>)}</div><div className="hr-timing"><div className="hr-timing-zone"/><div className="hr-timing-marker" ref={meter}/></div><div className="hr-drill-feedback">{feedback||'Ready'}</div><div className="hr-flex"><b>{attempts}/8 reps</b><b>{hits} perfect</b></div><button className="hr-primary" disabled={!model.ready} onClick={rep}>{stat==='speed'?<Zap size={20}/>:<Dumbbell size={20}/>} {stat==='speed'?'SPRINT':'POWER REP'}</button></div>
   </div>
  </div>;
 }
@@ -84,6 +88,27 @@ export default function CareerApp({onMultiplayer}:{onMultiplayer:()=>void}){
  const [save,setSave]=useState<CareerSave>(loadCareer),[tab,setTab]=useState<Tab>('race'),[selected,setSelected]=useState(()=>loadCareer().unlocked),[playing,setPlaying]=useState(false),[drill,setDrill]=useState<Stat|null>(null),[report,setReport]=useState<{stat:Stat;hits:number;xp:number}|null>(null),[result,setResult]=useState<{data:RaceResult;reward:number;unlocked:boolean}|null>(null),[storageOK,setStorageOK]=useState(true);
  const done=useRef(false);
  useEffect(()=>{setStorageOK(storeCareer(save));},[save]);
+ // Start fetching the selected competitor and chosen level's rivals while
+ // the player is in the menu. No need to download every asset on first visit.
+ useEffect(()=>{
+  prefetchRunner(save.selected);
+  prefetchRunners(createRace(save,selected).runners.map(r=>r.athlete));
+ },[save.selected,selected]);
+ // In the roster, warm the remaining models one at a time after the selected
+ // athlete is ready. Stop background prefetch when the user leaves the tab.
+ useEffect(()=>{
+  if(tab!=='athletes'||(navigator as any).connection?.saveData)return;
+  let stopped=false;
+  const warm=async()=>{
+   await loadRunner(save.selected).catch(()=>{});
+   for(const id of ATHLETE_IDS){
+    if(stopped)return;
+    if(runnerStatus(id)==='idle')await loadRunner(id).catch(()=>{});
+   }
+  };
+  void warm();return()=>{stopped=true;};
+ },[tab,save.selected]);
+
  const update=(fn:(s:CareerSave)=>CareerSave)=>setSave(fn);
  const start=(level=selected)=>{if(level>save.unlocked)return;setSelected(level);setResult(null);done.current=false;setPlaying(true);};
  const finish=(r:RaceResult)=>{if(done.current)return;done.current=true;const payout=recordRace(save,r);setSave(payout.save);setResult({data:r,reward:payout.reward,unlocked:payout.unlocked});setPlaying(false);};
