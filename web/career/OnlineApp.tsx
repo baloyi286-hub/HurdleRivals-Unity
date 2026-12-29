@@ -2,7 +2,7 @@
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowLeft,Copy,Flag,Users,Wifi,Share2,Check,RefreshCw} from 'lucide-react';
 import {ATHLETE_IDS,athleteName,defaultOutfit,type Outfit} from './athletes';
-import {loadCareer,getLevel,type CareerSave} from './progression';
+import {loadCareer,getLevel,LEVEL_COUNT,type CareerSave} from './progression';
 import {createOnlineRace,type Action,type RaceResources,type Shot} from './engine';
 import {OnlinePrediction,type WireRunner} from './onlinePrediction';
 import type {AthleteId} from '../types';
@@ -15,13 +15,16 @@ const SERVICE='wss://race-server-production-986d8944.up.railway.app/ws';
 const ENDPOINT=import.meta.env.VITE_MULTIPLAYER_WS||(location.hostname==='localhost'||location.hostname==='127.0.0.1'?'ws://'+location.hostname+':8080/ws':SERVICE);
 const SESSION_KEY='hurdle-rivals-online-v1';
 type Profile={id:string;name:string;athlete:AthleteId;outfit:Outfit;connected:boolean;ready:boolean};
-type Room={code:string;host:string;phase:'lobby'|'loading'|'racing'|'results';level:number;round:number;players:Profile[]};
-type State={type:'state';round:number;tick:number;phase:Room['phase'];time:number;countdown:number;receivedAt:number;runners:WireRunner[];acks?:number[];pickups:number[];shots:Shot[];resources:Record<number,RaceResources>};
+type Room={code:string;host:string;phase:'lobby'|'loading'|'racing'|'results';level:number;nextLevel?:number;round:number;players:Profile[]};
+type State={type:'state';round:number;tick:number;phase:Room['phase'];time:number;countdown:number;receivedAt:number;runners:WireRunner[];acks?:number[];pickups:number[];collectedBy?:Record<number,number>;shots:Shot[];resources:Record<number,RaceResources>};
 type Result={id:string;name:string;athlete:AthleteId;time:number|null;distance:number;rank:number};
 type Session={id:string;code:string;token:string};
 const getSession=():Session|null=>{try{return JSON.parse(sessionStorage.getItem(SESSION_KEY)||'null');}catch{return null;}};
 const setSession=(s:Session|null)=>{try{s?sessionStorage.setItem(SESSION_KEY,JSON.stringify(s)):sessionStorage.removeItem(SESSION_KEY);}catch{}};
 const portrait=(id:AthleteId)=>new URL('portraits/'+id+'.png',document.baseURI).href;
+function LevelSelector({label,level,host,connected,onChange}:{label:string;level:number;host:boolean;connected:boolean;onChange:(level:number)=>void}){
+ return <label className="hr-name-label">{label}{host?<select disabled={!connected} value={level} onChange={e=>onChange(Number(e.target.value))}>{Array.from({length:LEVEL_COUNT},(_,i)=><option key={i+1} value={i+1}>Level {i+1} · {getLevel(i+1).distance} m</option>)}</select>:<b>Level {level} · {getLevel(level).distance} m</b>}</label>;
+}
 
 function useOnline(){
  const wsRef=useRef<WebSocket|null>(null),session=useRef<Session|null>(getSession()),state=useRef<State|null>(null),rtt=useRef(100);
@@ -77,7 +80,18 @@ function OnlineRace({room,id,save,network,onLeave}:{room:Room;id:string;save:Car
   target.current=incoming;
   race.time=incoming.time;race.countdown=incoming.countdown;
   const h=incoming.resources[serverIndex];if(h)Object.assign(race,h);
-  const taken=new Set(incoming.pickups);race.pickups.forEach(p=>p.taken=taken.has(p.id));
+  const taken=new Set(incoming.pickups);
+  for(const p of race.pickups){
+   // The wire owner uses server order; the local scene puts this phone first.
+   // Historical pickups on a resumed race stay hidden, not animated again.
+   if(!p.taken&&taken.has(p.id)&&previous){
+    const owner=incoming.collectedBy?.[p.id];
+    const local=owner===undefined?-1:order.indexOf(owner);
+    if(local>=0)p.collector=local;
+   }
+   p.taken=taken.has(p.id);
+   if(!p.taken)p.collector=undefined;
+  }
   race.shots=incoming.shots.map(q=>({...q,target:order.indexOf(q.target)})).filter(q=>q.target>=0);
   const w=incoming.runners[serverIndex];
   if(w&&h&&incoming.acks){
@@ -120,6 +134,14 @@ function OnlineRace({room,id,save,network,onLeave}:{room:Room;id:string;save:Car
     Object.assign(r.anim,from.anim);r.anim.y=r.y;r.anim.stateTime=from.anim.stateTime+Math.min(.1,age);
    }
   }
+  // Cosmetic anticipation only. Keep the inventory and ownership from
+  // snapshots. If the server disagrees, restore the item or animate it to
+  // the actual winner of the pickup.
+  const local=race.runners[0];
+  for(let i=0;i<race.pickups.length;i++){
+   const p=race.pickups[i],predicted=predictor.sim.pickups[i];
+   p.predictedCollector=hasPrediction&&!p.taken&&predicted?.taken&&local.s>=p.s-1.5?0:undefined;
+  }
  };
  const action=(a:Action)=>{
   if(!network.connected)return;
@@ -152,7 +174,7 @@ export default function OnlineApp({onCareer,initialCode=''}:{onCareer:()=>void;i
  {error&&<div role="alert" className="hr-warning">{error}</div>}
  {!connected&&<p className="hr-online-status">Connecting to the race server. Reconnecting automatically…</p>}
  {!room?<><section className="hr-panel hr-online-panel"><div className="hr-online-title"><Users size={30}/><div><h1>Race your friends</h1><p>2–8 players · Play together over the internet</p></div></div><label className="hr-name-label">Your name<input value={name} maxLength={20} placeholder={athleteName(athlete)} onChange={e=>setName(e.target.value)}/></label><h3>Choose athlete</h3><div className="hr-online-athletes">{ATHLETE_IDS.map(a=><button aria-label={athleteName(a)} aria-pressed={a===athlete} className={a===athlete?'selected':''} onClick={()=>setAthlete(a)} key={a}><img src={portrait(a)} alt=""/>{athleteName(a)}</button>)}</div><p>Balanced online races: everyone starts with equal speed and strength. Your career upgrades stay in single player.</p><button disabled={!connected} className="hr-primary" onClick={()=>send({type:'create',...profile})}>Create private room</button></section><section className="hr-panel hr-online-panel"><h2>Join a room</h2><label className="hr-name-label">Room code<input value={code} autoCapitalize="characters" maxLength={6} placeholder="ABC234" onChange={e=>setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,''))}/></label><button className="hr-secondary" disabled={!connected||code.length!==6} onClick={()=>send({type:'join',code,...profile})}>Join room</button></section></>:
- room.phase==='results'?<section className="hr-panel hr-online-panel"><div className="hr-online-title"><Flag size={28}/><h1>Race results</h1></div>{results.length===0?<p>Waiting for final rankings…</p>:<div className="hr-online-players">{results.map(r=><div className="hr-player" key={r.id}><b className="hr-place">#{r.rank}</b><img src={portrait(r.athlete)} alt=""/><div><b>{r.name}{r.id===id?' (you)':''}</b><small>{r.time===null?'DNF · '+r.distance+' m':r.time.toFixed(2)+' s'}</small></div></div>)}</div>}{host?<button className="hr-primary" disabled={!connected} onClick={()=>send({type:'rematch'})}><RefreshCw size={17}/> Rematch</button>:<p>Waiting for the host to start a rematch.</p>}<button className="hr-secondary" onClick={leave}>Back to career</button></section>:
- <><section className="hr-panel hr-online-panel"><div className="hr-online-title"><Users size={28}/><div><h2>Private room</h2><p>{room.players.length} / 8 players</p></div></div><div className="hr-code">{room.code}</div><div className="hr-online-buttons"><button className="hr-secondary" onClick={copy}><Copy size={16}/>{copied?'Copied':'Copy code'}</button><button className="hr-secondary" onClick={share}><Share2 size={16}/> Invite friends</button></div></section><section className="hr-panel hr-online-panel"><h2>Players</h2><div className="hr-online-players">{room.players.map(p=><div className="hr-player" key={p.id}><img src={portrait(p.athlete)} alt=""/><div><b>{p.name}{id===p.id?' (you)':''}</b><small>{p.id===room.host?'Host · ':''}{athleteName(p.athlete)}</small></div><span className={p.ready&&p.connected?'ready':''}>{!p.connected?'Disconnected':p.ready?<><Check size={14}/> Ready</>:'Not ready'}</span></div>)}</div></section><section className="hr-panel hr-online-panel"><h2>Race settings</h2><label className="hr-name-label">Track {host?<select disabled={!connected} value={room.level} onChange={e=>send({type:'level',level:Number(e.target.value)})}>{Array.from({length:30},(_,i)=><option key={i+1} value={i+1}>Level {i+1} · {getLevel(i+1).distance} m</option>)}</select>:<b>Level {room.level}</b>}</label><p>{level.distance} m · {level.hazards.join(' · ')}</p><button disabled={!connected} className={me?.ready?'hr-secondary':'hr-primary'} onClick={()=>send({type:'ready',ready:!me?.ready})}>{me?.ready?'Not ready':'Ready to race'}</button>{host?<button className="hr-primary" disabled={!connected||room.players.length<2||room.players.some(p=>!p.connected||!p.ready)} onClick={()=>send({type:'start'})}>Start race</button>:<p>The host starts when everyone is ready.</p>}<button className="hr-secondary" onClick={()=>net.leave()}>Leave room</button></section></>}
+ room.phase==='results'?<section className="hr-panel hr-online-panel"><div className="hr-online-title"><Flag size={28}/><h1>Race results</h1></div>{results.length===0?<p>Waiting for final rankings…</p>:<div className="hr-online-players">{results.map(r=><div className="hr-player" key={r.id}><b className="hr-place">#{r.rank}</b><img src={portrait(r.athlete)} alt=""/><div><b>{r.name}{r.id===id?' (you)':''}</b><small>{r.time===null?'DNF · '+r.distance+' m':r.time.toFixed(2)+' s'}</small></div></div>)}</div>}<LevelSelector label="Rematch level" level={room.nextLevel??room.level} host={host} connected={connected} onChange={level=>send({type:'level',level})}/>{host?<button className="hr-primary" disabled={!connected} onClick={()=>send({type:'rematch'})}><RefreshCw size={17}/> Rematch</button>:<p>Waiting for the host to start a rematch.</p>}<button className="hr-secondary" onClick={leave}>Back to career</button></section>:
+ <><section className="hr-panel hr-online-panel"><div className="hr-online-title"><Users size={28}/><div><h2>Private room</h2><p>{room.players.length} / 8 players</p></div></div><div className="hr-code">{room.code}</div><div className="hr-online-buttons"><button className="hr-secondary" onClick={copy}><Copy size={16}/>{copied?'Copied':'Copy code'}</button><button className="hr-secondary" onClick={share}><Share2 size={16}/> Invite friends</button></div></section><section className="hr-panel hr-online-panel"><h2>Players</h2><div className="hr-online-players">{room.players.map(p=><div className="hr-player" key={p.id}><img src={portrait(p.athlete)} alt=""/><div><b>{p.name}{id===p.id?' (you)':''}</b><small>{p.id===room.host?'Host · ':''}{athleteName(p.athlete)}</small></div><span className={p.ready&&p.connected?'ready':''}>{!p.connected?'Disconnected':p.ready?<><Check size={14}/> Ready</>:'Not ready'}</span></div>)}</div></section><section className="hr-panel hr-online-panel"><h2>Race settings</h2><LevelSelector label="Track" level={room.level} host={host} connected={connected} onChange={level=>send({type:'level',level})}/><p>{level.distance} m · {level.hazards.join(' · ')}</p><button disabled={!connected} className={me?.ready?'hr-secondary':'hr-primary'} onClick={()=>send({type:'ready',ready:!me?.ready})}>{me?.ready?'Not ready':'Ready to race'}</button>{host?<button className="hr-primary" disabled={!connected||room.players.length<2||room.players.some(p=>!p.connected||!p.ready)} onClick={()=>send({type:'start'})}>Start race</button>:<p>The host starts when everyone is ready.</p>}<button className="hr-secondary" onClick={()=>net.leave()}>Leave room</button></section></>}
  </main></div>;
 }

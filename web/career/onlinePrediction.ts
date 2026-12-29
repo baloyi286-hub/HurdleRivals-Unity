@@ -47,7 +47,7 @@ export class OnlinePrediction{
   Object.assign(r,{vy:w.vy??w.anim.vy,roll:w.roll??0,slow:w.slow??0,fall:w.fall??0,push:w.push??0,pushDir:w.pushDir??w.anim.pushDir,cooldown:w.cooldown??0,boost:w.boost??0,age:w.age??s.time,bufferedMove:w.bufferedMove??undefined,bufferRemaining:w.bufferRemaining??0});
   Object.assign(this.resources,s.resources);
   this.sim.time=s.time;this.sim.countdown=s.countdown;this.sim.done=null;this.sim.shots.length=0;
-  const taken=new Set(s.pickups);for(const p of this.sim.pickups)p.taken=taken.has(p.id);
+  const taken=new Set(s.pickups);for(const p of this.sim.pickups){p.taken=taken.has(p.id);p.collector=undefined;}
   this.tick=s.tick;
  }
  private simulateTo(to:number){

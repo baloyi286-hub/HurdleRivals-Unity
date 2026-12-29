@@ -24,3 +24,4 @@
 .hr-online-banner{position:absolute;z-index:10;top:22%;left:50%;transform:translateX(-50%);border-radius:9px;background:#142132e8;color:#ffd75d;white-space:nowrap;padding:12px 14px;font-weight:800;font-size:13px;pointer-events:none}
 .hr-online-status{padding:10px;color:#ffc344!important}
 @media(max-width:400px){.hr-connection{font-size:0}.hr-online-main{padding-top:12px}.hr-player{gap:7px}}
+.hr-online-panel .hr-name-label select{width:100%;min-width:0;font:inherit;font-weight:700;min-height:44px}

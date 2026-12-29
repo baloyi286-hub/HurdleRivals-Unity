@@ -10,6 +10,7 @@ import {createTrackSample,sampleTrack,LANE_CENTERS} from '../trackMath';
 import {createRace,currentRank,nextObstacle,stepRace,type RaceState,type Action,type Runner} from './engine';
 import type {CareerSave,RaceResult} from './progression';
 import {createRaceGestures} from './gestures';
+import {createPickupVisual,updatePickupVisual} from './pickupPresentation';
 
 export function repairCanvas(gl:any, wrapper:HTMLElement|null){
  const canvas=gl.domElement as HTMLCanvasElement;
@@ -73,8 +74,27 @@ function CourseObjects({race}:{race:RaceState}){
  },[race]);
  useEffect(()=>()=>batches.forEach(m=>{m.geometry.dispose();m.material.dispose();m.dispose?.();}),[batches]);
  const pickups=useRef<Record<number,THREE.Group|null>>({});
+ const pickupVisuals=useMemo(()=>race.pickups.map(()=>createPickupVisual()),[race]);
+ const receiverPose=useMemo(createTrackSample,[]);
  const pickupPoses=useMemo(()=>race.pickups.map(i=>{const p=createTrackSample();sampleTrack(i.s,LANE_CENTERS[i.lane],p);return p;}),[race]);
- useFrame(({clock})=>{const t=clock.elapsedTime;for(const i of race.pickups){const g=pickups.current[i.id];if(g){g.visible=!i.taken;g.position.y=.75+Math.sin(t*4+i.id)*.09;g.rotation.y=t*1.8;}}});
+ useFrame(({clock},dt)=>{
+  const t=clock.elapsedTime;
+  for(let n=0;n<race.pickups.length;n++){
+   const item=race.pickups[n],g=pickups.current[item.id];if(!g)continue;
+   const v=updatePickupVisual(pickupVisuals[n],item,dt);
+   g.visible=v.visible;if(!v.visible)continue;
+   const origin=pickupPoses[n],bob=.75+Math.sin(t*4+item.id)*.09;
+   const r=v.owner===undefined?undefined:race.runners[v.owner];
+   if(r){
+    // A short magnetic arc and spin into the actual athlete, whether local
+    // or remote. No extra models, physics bodies or per-frame allocations.
+    const f=v.progress,e=f*f*(3-2*f);
+    sampleTrack(r.s,r.lat,receiverPose);
+    g.position.set(origin.x+(receiverPose.x-origin.x)*e,bob+(r.y+1.05-bob)*e+Math.sin(Math.PI*f)*.55,origin.z+(receiverPose.z-origin.z)*e);
+    g.scale.setScalar(1-.88*e);g.rotation.y=t*1.8+f*9;
+   }else{g.position.set(origin.x,bob,origin.z);g.scale.setScalar(1);g.rotation.y=t*1.8;}
+  }
+ });
  return <group>{batches.map((mesh,i)=><primitive key={i} object={mesh} dispose={null}/>)}{race.pickups.map((i,n)=><group key={i.id} ref={(g:THREE.Group|null)=>{pickups.current[i.id]=g;}} position={[pickupPoses[n].x,.75,pickupPoses[n].z]}>
   {i.kind==='coin'?<mesh rotation={[Math.PI/2,0,0]}><cylinderGeometry args={[.24,.24,.11,16]}/><meshStandardMaterial color="#facc15" emissive="#a45e09" emissiveIntensity={.45} metalness={.45} roughness={.28}/></mesh>:<mesh><sphereGeometry args={[.25,12,10]}/><meshStandardMaterial color="#31ddf7" emissive="#148cae" emissiveIntensity={.5}/></mesh>}
   <mesh rotation={[Math.PI/2,0,0]}><torusGeometry args={[.34,.027,6,16]}/><meshBasicMaterial color={i.kind==='coin'?'#fff1b7':'#b4f9ff'}/></mesh>

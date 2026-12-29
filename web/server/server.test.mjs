@@ -44,6 +44,11 @@ try{
  all[1].send({type:'action',round:1,action:'jump',seq:2});
  const jumped=await all[7].next(m=>m.type==='state'&&m.runners[1].y>.05&&m.acks[1]===2);
  assert.ok(jumped.runners[1].y>.05);assert.equal(jumped.runners[1].lane,3);assert.ok(jumped.runners[1].vy>0);
+ // Collectibles are claimed once on the server; the animation owner is
+ // shared with every phone, not inferred from the receiving player's index.
+ const pickup=await host.next(m=>m.type==='state'&&m.pickups.length>0,10000);
+ for(const item of pickup.pickups){assert.ok(Number.isInteger(pickup.collectedBy[item]));assert.ok(pickup.collectedBy[item]>=0&&pickup.collectedBy[item]<8);}
+ assert.ok(Object.values(pickup.resources).some(r=>r.coins>=5));
  // Resume with the private session token while a room is racing.
  all[7].ws.close();await host.next(m=>m.type==='room'&&m.room.players.length===8&&!m.room.players[7].connected);
  const resumed=client();await resumed.next(m=>m.type==='hello');
@@ -52,6 +57,20 @@ try{
  // All eight get the same authoritative final leaderboard.
  const result=await host.next(m=>m.type==='results',35000);assert.equal(result.results.length,8);assert.equal(result.results[0].rank,1);
  const other=await resumed.next(m=>m.type==='results',5000);assert.deepEqual(result.results,other.results);
- host.send({type:'rematch'});assert.equal((await host.next(m=>m.type==='room'&&m.room.phase==='lobby'&&m.room.round===1)).room.players.length,8);
- console.log('PASS: 8 live sockets, ninth rejected, shared level, load barrier, authoritative isolated action, reconnect, shared rankings, input acknowledgements, duplicate rejection, ping, rematch.');
+ // Results selection is host-only, leaves the completed race untouched,
+ // and is applied to the next lobby on rematch.
+ all[1].send({type:'level',level:30});
+ host.send({type:'level',level:31});
+ host.send({type:'level',level:7});
+ const selected=await host.next(m=>m.type==='room'&&m.room.phase==='results'&&m.room.nextLevel===7);
+ assert.equal(selected.room.level,2);
+ assert.equal((await resumed.next(m=>m.type==='room'&&m.room.phase==='results'&&m.room.nextLevel===7)).room.level,2);
+ host.send({type:'rematch'});
+ const next=(await host.next(m=>m.type==='room'&&m.room.phase==='lobby'&&m.room.round===1)).room;
+ assert.equal(next.players.length,8);assert.equal(next.level,7);assert.ok(next.players.every(p=>!p.ready));
+ const round2=[...all.slice(0,7),resumed];round2.forEach(c=>c.send({type:'ready',ready:true}));await host.next(m=>m.type==='room'&&m.room.phase==='lobby'&&m.room.level===7&&m.room.players.every(p=>p.ready));
+ host.send({type:'start'});
+ const nextRace=await host.next(m=>m.type==='room'&&m.room.phase==='loading'&&m.room.round===2);assert.equal(nextRace.room.level,7);
+ const nextState=await host.next(m=>m.type==='state'&&m.round===2&&m.phase==='loading');assert.equal(nextState.pickups.length,0);assert.deepEqual(nextState.collectedBy,{});assert.equal(nextState.countdown,3);
+ console.log('PASS: 8 live sockets, ninth rejected, shared level, load barrier, authoritative isolated action, reconnect, shared rankings, input acknowledgements, duplicate rejection, ping, pickup ownership, host-selected rematch level and fresh round.');
 }finally{for(const c of clients)c.ws.terminate();server.kill();}

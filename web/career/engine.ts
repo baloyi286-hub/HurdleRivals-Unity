@@ -4,7 +4,7 @@ import {LANE_CENTERS} from '../trackMath';
 import {ATHLETE_IDS,athleteName} from './athletes';
 export type Action='left'|'right'|'jump'|'roll'|'push'|'throw'|'boost';
 export type RaceObstacle={id:number;s:number;lane:number;kind:ObstacleKind};
-export type Pickup={id:number;s:number;lane:number;kind:'coin'|'ball';taken:boolean};
+export type Pickup={id:number;s:number;lane:number;kind:'coin'|'ball';taken:boolean;collector?:number;predictedCollector?:number};
 export type Runner={withdrawn?:boolean;bufferedMove?:'jump'|'roll';bufferRemaining?:number;id:number;athlete:AthleteId;name:string;s:number;lat:number;lane:number;speed:number;maxSpeed:number;strength:number;y:number;vy:number;roll:number;slow:number;fall:number;push:number;pushDir:number;cooldown:number;boost:number;finished:number;seen:Set<number>;anim:RunnerAnimData;age:number;nextDecision:number;lastS:number};
 export type Shot={id:number;target:number;fromS:number;fromLat:number;age:number;duration:number;finished:boolean};
 export type RaceResources={coins:number;balls:number;clears:number;power:number;callout:string;calloutTime:number;throwCooldown:number};
@@ -147,7 +147,7 @@ export function stepRace(s:RaceState,dt:number,actions:Action[],onlineActions?:R
   }
   if(h){
    for(const item of s.pickups)if(!item.taken&&Math.abs(r.s-item.s)<1.25&&Math.abs(r.lat-LANE_CENTERS[item.lane])<.9&&r.y<1.1){
-    item.taken=true;if(item.kind==='coin'){h.coins+=5;h.power=Math.min(100,h.power+4);tell(h,'+5 COINS',.6);}else{h.balls=Math.min(3,h.balls+1);tell(h,'BALL COLLECTED',.8);}
+    item.taken=true;item.collector=r.id;if(item.kind==='coin'){h.coins+=5;h.power=Math.min(100,h.power+4);tell(h,'+5 COINS',.6);}else{h.balls=Math.min(3,h.balls+1);tell(h,'BALL COLLECTED',.8);}
    }
    h.power=Math.min(100,h.power+dt*1.6);
   }

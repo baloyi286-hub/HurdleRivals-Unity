@@ -2,6 +2,7 @@ import {createServer} from 'node:http';
 import {randomInt,randomBytes} from 'node:crypto';
 import {WebSocketServer,WebSocket} from 'ws';
 import {createOnlineRace,stepRace} from '../career/engine';
+import {LEVEL_COUNT} from '../career/progression';
 import {isAthleteId,athleteName,defaultOutfit} from '../career/athletes';
 
 const PORT=Number(process.env.PORT||8080),MAX_ROOMS=100,MAX_CLIENTS=900;
@@ -30,7 +31,7 @@ server.on('upgrade',(req,socket,head)=>{
  socket.setNoDelay(true);wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws));
 });
 const send=(ws,msg)=>{if(ws?.readyState===WebSocket.OPEN){if(ws.bufferedAmount>512*1024){ws.terminate();return;}ws.send(typeof msg==='string'?msg:JSON.stringify(msg));}};
-const info=room=>({code:room.code,host:room.host,phase:room.phase,level:room.level,round:room.round,players:room.players.map(p=>({id:p.id,name:p.name,athlete:p.athlete,outfit:p.outfit,connected:!!p.ws,ready:p.ready}))});
+const info=room=>({code:room.code,host:room.host,phase:room.phase,level:room.level,nextLevel:room.nextLevel??room.level,round:room.round,players:room.players.map(p=>({id:p.id,name:p.name,athlete:p.athlete,outfit:p.outfit,connected:!!p.ws,ready:p.ready}))});
 const broadcast=(room,msg)=>{const data=JSON.stringify(msg);room.players.forEach(p=>send(p.ws,data));};
 const lobby=room=>broadcast(room,{type:'room',room:info(room)});
 function snapshot(room){
@@ -39,7 +40,7 @@ function snapshot(room){
  room.lastSnapshotTick=room.tick;
  const n=v=>Math.round(v*1000)/1000;
  const runners=race.runners.map(r=>({s:n(r.s),lat:n(r.lat),lane:r.lane,speed:n(r.speed),y:n(r.y),finished:n(r.finished),withdrawn:!!r.withdrawn,vy:n(r.vy),roll:n(r.roll),slow:n(r.slow),fall:n(r.fall),push:n(r.push),pushDir:r.pushDir,cooldown:n(r.cooldown),boost:n(r.boost),age:n(r.age),bufferedMove:r.bufferedMove??null,bufferRemaining:n(r.bufferRemaining??0),anim:{...r.anim,stateTime:n(r.anim.stateTime),speedRatio:n(r.anim.speedRatio),lateralLean:n(r.anim.lateralLean),y:n(r.anim.y),vy:n(r.anim.vy)}}));
- broadcast(room,{type:'state',round:room.round,tick:room.tick,phase:room.phase,time:race.time,countdown:race.countdown,runners,acks:room.players.map(p=>p.lastInput??0),pickups:race.pickups.filter(p=>p.taken).map(p=>p.id),shots:race.shots,resources:race.humans});
+ broadcast(room,{type:'state',round:room.round,tick:room.tick,phase:room.phase,time:race.time,countdown:race.countdown,runners,acks:room.players.map(p=>p.lastInput??0),pickups:race.pickups.filter(p=>p.taken).map(p=>p.id),collectedBy:Object.fromEntries(race.pickups.filter(p=>p.taken&&p.collector!==undefined).map(p=>[p.id,p.collector])),shots:race.shots,resources:race.humans});
 }
 function removePlayer(room,p){
  sessions.delete(p.token);if(p.ws){p.ws.player=null;p.ws=null;}
@@ -56,7 +57,7 @@ function reset(room){
  for(const p of room.players)if(p.left||!p.ws)sessions.delete(p.token);
  room.players=room.players.filter(p=>!p.left&&p.ws);
  if(!room.players.some(p=>p.id===room.host))room.host=room.players[0]?.id;
- room.phase='lobby';room.race=null;room.players.forEach(p=>{p.ready=false;p.actions=[];});lobby(room);
+ room.phase='lobby';room.race=null;delete room.nextLevel;room.players.forEach(p=>{p.ready=false;p.actions=[];});lobby(room);
 }
 function attach(ws,room,p){
  if(p.ws&&p.ws!==ws){p.ws.player=null;p.ws.close(4001,'Reconnected elsewhere');}
@@ -74,7 +75,7 @@ function join(ws,room,msg){
 }
 function finish(room){
  const race=room.race;
- room.phase='results';room.results=race.runners.map((r,i)=>({id:room.players[i].id,name:r.name,athlete:r.athlete,time:r.finished||null,distance:Math.max(0,Math.round(r.s))})).sort((a,b)=>(a.time??Infinity)-(b.time??Infinity)||b.distance-a.distance).map((r,i)=>({...r,rank:i+1}));
+ room.phase='results';room.nextLevel=room.level;room.results=race.runners.map((r,i)=>({id:room.players[i].id,name:r.name,athlete:r.athlete,time:r.finished||null,distance:Math.max(0,Math.round(r.s))})).sort((a,b)=>(a.time??Infinity)-(b.time??Infinity)||b.distance-a.distance).map((r,i)=>({...r,rank:i+1}));
  room.finishedAt=Date.now();snapshot(room);lobby(room);broadcast(room,{type:'results',round:room.round,results:room.results});
 }
 function handle(ws,msg){
@@ -102,7 +103,13 @@ function handle(ws,msg){
  room.activity=Date.now();
  if(msg.type==='leave'){removePlayer(room,p);return;}
  if(msg.type==='profile'&&room.phase==='lobby'){Object.assign(p,playerProfile(msg));p.ready=false;lobby(room);return;}
- if(msg.type==='level'&&p.id===room.host&&room.phase==='lobby'&&Number.isInteger(msg.level)&&msg.level>=1&&msg.level<=30){room.level=msg.level;room.players.forEach(q=>q.ready=false);lobby(room);return;}
+ if(msg.type==='level'&&p.id===room.host&&(room.phase==='lobby'||room.phase==='results')&&Number.isInteger(msg.level)&&msg.level>=1&&msg.level<=LEVEL_COUNT){
+  // Do not change the completed race's level or leaderboard. Everyone sees
+  // the host's next-level choice, and rematch applies it atomically.
+  if(room.phase==='results')room.nextLevel=msg.level;
+  else{room.level=msg.level;room.players.forEach(q=>q.ready=false);}
+  lobby(room);return;
+ }
  if(msg.type==='ready'&&room.phase==='lobby'){p.ready=msg.ready===true;lobby(room);return;}
  if(msg.type==='start'&&p.id===room.host&&room.phase==='lobby'){
   if(room.players.length<2||room.players.some(q=>!q.ws||!q.ready))throw Error('At least two connected, ready players are required.');
@@ -123,7 +130,7 @@ function handle(ws,msg){
   if(p.actions.length<12)p.actions.push(msg.action);
   return;
  }
- if(msg.type==='rematch'&&p.id===room.host&&room.phase==='results'){reset(room);return;}
+ if(msg.type==='rematch'&&p.id===room.host&&room.phase==='results'){room.level=room.nextLevel??room.level;reset(room);return;}
  if(msg.type==='cancel'&&p.id===room.host&&room.phase==='loading'){reset(room);return;}
 }
 wss.on('connection',ws=>{
