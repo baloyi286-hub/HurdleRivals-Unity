@@ -25,13 +25,17 @@ public final class ControllerServer extends NanoHTTPD {
     private boolean lobbyOpen=false;
     private String phase="lobby";
     private static final Set<String> ACTIONS=new HashSet<>(Arrays.asList("left","right","jump","roll","push","throw","boost"));
-    private final Player[] players=new Player[2];
+    public static final int MAX_PLAYERS=8;
+    private static final List<String> ATHLETES=Arrays.asList("john","mary","kai","nova","riley","jules","mika","sam");
+    private final Player[] players=new Player[MAX_PLAYERS];
+    // Frozen slot IDs for the current race; empty slots never block a start.
+    private final LinkedHashSet<Integer> activeSlots=new LinkedHashSet<>();
     private static final class Player {
-        String token,name;
+        String token,name,athlete;
         WebSocket socket;
         long lastSeen;
         final ArrayDeque<String> inputs=new ArrayDeque<>();
-        Player(String token,String name,WebSocket socket){this.token=token;this.name=name;this.socket=socket;this.lastSeen=System.currentTimeMillis();}
+        Player(String token,String name,String athlete,WebSocket socket){this.token=token;this.name=name;this.athlete=athlete;this.socket=socket;this.lastSeen=System.currentTimeMillis();}
         boolean connected(){return socket!=null&&socket.isOpen()&&System.currentTimeMillis()-lastSeen<5500;}
     }
     private static int availablePort() throws IOException {try(ServerSocket s=new ServerSocket(0)){return s.getLocalPort();}}
@@ -92,17 +96,23 @@ public final class ControllerServer extends NanoHTTPD {
         if(path.equals("/controller.js")){
             try{Response res=newChunkedResponse(Response.Status.OK,"application/javascript; charset=utf-8",assets.open("controllers/controller.js"));res.addHeader("Cache-Control","no-store");return res;}catch(IOException e){log("Script missing",e);}
         }
+        if(path.matches("/portraits/(john|mary|kai|nova|riley|jules|mika|sam)\\.png")){
+            try{Response image=newChunkedResponse(Response.Status.OK,"image/png",assets.open(path.substring(1)));image.addHeader("Cache-Control","public, max-age=3600");return image;}catch(IOException e){log("Portrait missing",e);}
+        }
         return response(Response.Status.NOT_FOUND,"text/plain","Not found");
     }
     private Response response(Response.Status status,String mime,String body){Response res=newFixedLengthResponse(status,mime,body);res.addHeader("Cache-Control","no-store");return res;}
     private void send(WebSocket conn,JSONObject msg){try{if(conn!=null&&conn.isOpen())conn.send(msg.toString());}catch(Exception e){log("Send failed",e);}}
     private void error(WebSocket conn,String message){try{send(conn,new JSONObject().put("type","error").put("message",message));}catch(Exception ignored){}}
-    private int index(WebSocket conn){for(int i=0;i<2;i++)if(players[i]!=null&&players[i].socket==conn)return i;return -1;}
-    private boolean bothConnected(){return players[0]!=null&&players[0].connected()&&players[1]!=null&&players[1].connected();}
+    private int index(WebSocket conn){for(int i=0;i<MAX_PLAYERS;i++)if(players[i]!=null&&players[i].socket==conn)return i;return -1;}
+    private boolean allActiveConnected(){if(activeSlots.size()<2)return false;for(int i:activeSlots)if(players[i]==null||!players[i].connected())return false;return true;}
+    private int connectedCount(){int n=0;for(Player p:players)if(p!=null&&p.connected())n++;return n;}
+    private boolean athleteUsed(String athlete,int except){for(int i=0;i<MAX_PLAYERS;i++)if(i!=except&&players[i]!=null&&(phase.equals("lobby")?players[i].connected():activeSlots.contains(i))&&athlete.equals(players[i].athlete))return true;return false;}
+    private void clearDisconnected(){for(int i=0;i<MAX_PLAYERS;i++)if(players[i]!=null&&!players[i].connected())players[i]=null;}
     private JSONObject state() throws Exception{
         JSONArray list=new JSONArray();
-        for(Player p:players)list.put(p==null?JSONObject.NULL:new JSONObject().put("name",p.name).put("connected",p.connected()));
-        return new JSONObject().put("type","state").put("phase",phase).put("players",list).put("ready",isReady()).put("open",lobbyOpen);
+        for(Player p:players)list.put(p==null?JSONObject.NULL:new JSONObject().put("name",p.name).put("athlete",p.athlete).put("connected",p.connected()));
+        return new JSONObject().put("type","state").put("phase",phase).put("players",list).put("activeSlots",new JSONArray(activeSlots)).put("maxPlayers",MAX_PLAYERS).put("ready",isReady()).put("open",lobbyOpen);
     }
     private void broadcast(){try{JSONObject s=state();for(Player p:players)if(p!=null)send(p.socket,s);}catch(Exception e){log("Broadcast",e);}}
     public synchronized String snapshot(){try{return state().toString();}catch(Exception e){return "{}";}}
@@ -113,24 +123,32 @@ public final class ControllerServer extends NanoHTTPD {
         else {phase="lobby";broadcast();}
     }
     public synchronized void resetPlayers(){
-        for(int i=0;i<2;i++){Player p=players[i];players[i]=null;if(p!=null){error(p.socket,"TV reset the lobby. Join again.");if(p.socket!=null)p.socket.close();}}
-        phase="lobby";broadcast();
+        for(int i=0;i<MAX_PLAYERS;i++){Player p=players[i];players[i]=null;if(p!=null){error(p.socket,"TV reset the lobby. Join again.");if(p.socket!=null)p.socket.close();}}
+        activeSlots.clear();phase="lobby";broadcast();
     }
     public synchronized boolean setPhase(String next){
         if(!Arrays.asList("lobby","playing","paused","finished").contains(next))return false;
-        if(next.equals("playing")&&(!lobbyOpen||!bothConnected()))return false;
+        if(next.equals("playing")){
+            if(!lobbyOpen)return false;
+            if(phase.equals("lobby")||phase.equals("finished")){
+                if(connectedCount()<2)return false;
+                clearDisconnected();activeSlots.clear();
+                for(int i=0;i<MAX_PLAYERS;i++)if(players[i]!=null&&players[i].connected())activeSlots.add(i);
+            }else if(!allActiveConnected())return false;
+        }
+        if(next.equals("lobby")){activeSlots.clear();clearDisconnected();}
         if(!phase.equals(next)){phase=next;for(Player p:players)if(p!=null)p.inputs.clear();broadcast();}
         return true;
     }
     public synchronized String drainActions(){
         JSONObject out=new JSONObject();
-        try{for(int i=0;i<2;i++){Player p=players[i];JSONArray a=new JSONArray();if(p!=null){if(phase.equals("playing")&&p.connected())while(!p.inputs.isEmpty())a.put(p.inputs.removeFirst());else p.inputs.clear();}out.put(String.valueOf(i+1),a);}}catch(Exception ignored){}
+        try{for(int i=0;i<MAX_PLAYERS;i++){Player p=players[i];JSONArray a=new JSONArray();if(p!=null){if(phase.equals("playing")&&activeSlots.contains(i)&&p.connected())while(!p.inputs.isEmpty())a.put(p.inputs.removeFirst());else p.inputs.clear();}out.put(String.valueOf(i+1),a);}}catch(Exception ignored){}
         return out.toString();
     }
     private synchronized void disconnect(WebSocket conn){
         int i=index(conn);if(i<0)return;
         Player p=players[i];p.socket=null;p.inputs.clear();
-        if(phase.equals("playing")){phase="paused";for(Player other:players)if(other!=null)other.inputs.clear();}
+        if(phase.equals("playing")&&activeSlots.contains(i)){phase="paused";for(Player other:players)if(other!=null)other.inputs.clear();}
         broadcast();
     }
     private synchronized void receive(WebSocket conn,String message){
@@ -139,21 +157,27 @@ public final class ControllerServer extends NanoHTTPD {
             JSONObject msg=new JSONObject(message);String type=msg.optString("type");
             if(type.equals("join")){
                 if(!lobbyOpen){error(conn,"Open Multiplayer on the TV first.");return;}
-                String token=msg.optString("token");if(!token.matches("[0-9a-f]{32}")){error(conn,"Reload this controller page and try again.");return;}
+                String token=msg.optString("token");int attached=index(conn);if(attached>=0&&!players[attached].token.equals(token)){error(conn,"Already joined.");return;}if(!token.matches("[0-9a-f]{32}")){error(conn,"Reload this controller page and try again.");return;}
                 String name=msg.optString("name").trim();if(name.length()>20)name=name.substring(0,20);
                 int index=-1;
-                for(int i=0;i<2;i++)if(players[i]!=null&&players[i].token.equals(token)){index=i;break;}
-                if(index<0)for(int i=0;i<2;i++)if(players[i]==null||(!players[i].connected()&&phase.equals("lobby"))){index=i;break;}
-                if(index<0){error(conn,"Both player slots are occupied. Reconnect your original phone or reset the TV lobby.");return;}
-                Player old=players[index];
-                players[index]=new Player(token,name.isEmpty()?"PLAYER "+(index+1):name,conn);
+                for(int i=0;i<MAX_PLAYERS;i++)if(players[i]!=null&&players[i].token.equals(token)){index=i;break;}
+                if(index<0&&!phase.equals("lobby")){error(conn,"A race is in progress. Wait for the TV to return to race setup.");return;}
+                if(index<0)for(int i=0;i<MAX_PLAYERS;i++)if(players[i]==null||(!players[i].connected()&&phase.equals("lobby"))){index=i;break;}
+                if(index<0){error(conn,"All 8 player slots are occupied. Reconnect your original phone or wait for the next race.");return;}
+                Player old=players[index];boolean reconnecting=old!=null&&old.token.equals(token);
+                String athlete=msg.optString("athlete");
+                if(reconnecting&&!phase.equals("lobby")){athlete=old.athlete;name=old.name;}
+                else if(reconnecting&&athlete.isEmpty()&&!athleteUsed(old.athlete,index))athlete=old.athlete;
+                if(!ATHLETES.contains(athlete)){athlete="";for(String a:ATHLETES)if(!athleteUsed(a,index)){athlete=a;break;}}
+                if(athlete.isEmpty()||athleteUsed(athlete,index)){error(conn,"That athlete is already selected. Choose another athlete.");return;}
+                players[index]=new Player(token,name.isEmpty()?"PLAYER "+(index+1):name,athlete,conn);
                 if(old!=null&&old.socket!=null&&old.socket!=conn)old.socket.close();
-                send(conn,new JSONObject().put("type","joined").put("slot",index).put("name",players[index].name));broadcast();return;
+                send(conn,new JSONObject().put("type","joined").put("slot",index).put("name",players[index].name).put("athlete",players[index].athlete));broadcast();return;
             }
             int i=index(conn);if(i<0)return;
             Player p=players[i];p.lastSeen=System.currentTimeMillis();
             if(type.equals("ping")){send(conn,state());return;}
-            if(type.equals("action")&&phase.equals("playing")&&p.connected()&&bothConnected()){
+            if(type.equals("action")&&phase.equals("playing")&&p.connected()&&activeSlots.contains(i)&&allActiveConnected()){
                 String action=msg.optString("action");if(ACTIONS.contains(action)&&p.inputs.size()<24)p.inputs.addLast(action);
             }
         }catch(Exception e){log("Bad controller message",e);}

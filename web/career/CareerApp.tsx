@@ -6,10 +6,12 @@ import {RiggedAthleteCharacter} from '../components/RiggedAthleteCharacter';
 import type {AthleteId,RunnerAnimData} from '../types';
 import CareerRace,{repairCanvas} from './CareerRace';
 import {GEAR,LEVEL_COUNT,MAX_STAT,XP_PER_LEVEL,getLevel,loadCareer,storeCareer,stats,statLevel,purchase,train,recordRace,type CareerSave,type RaceResult,type Outfit,type Stat,type GearSlot} from './progression';
+import {ATHLETE_IDS,athleteName} from './athletes';
+import {useRunnerAssets,prefetchRunner} from '../components/runnerAssets';
 import './career.css';
 
 type Tab='race'|'athletes'|'training'|'shop';
-const athleteName=(id:AthleteId)=>id==='john'?'John':'Mary';
+
 const hazards={hurdle:'Hurdles',roll:'Roll bars',fire:'Fire lanes',trap:'Traps'};
 const ordinal=(n:number)=>n===1?'1st':n===2?'2nd':n===3?'3rd':n+'th';
 const clock=(s:number)=>Math.floor(s/60)+':'+(s%60).toFixed(1).padStart(4,'0');
@@ -28,11 +30,11 @@ function PreviewSpin({athlete,outfit,animation}:{athlete:AthleteId;outfit:Outfit
 }
 class PreviewBoundary extends React.Component<{children:React.ReactNode},{failed:boolean}>{state={failed:false};static getDerivedStateFromError(){return {failed:true};}render(){return this.state.failed?<div className="hr-preview-fallback">3D preview unavailable</div>:this.props.children;}}
 function AthletePreview({athlete,outfit,animation='idle'}:{athlete:AthleteId;outfit:Outfit;animation?:RunnerAnimData['animState']}){
- const wrap=useRef<HTMLDivElement>(null);
- return <div className="hr-athlete-preview" ref={wrap}><PreviewBoundary><Canvas camera={{position:[0,1.12,3.5],fov:39,near:.1,far:15}} dpr={[1,1.2]} gl={{antialias:false,alpha:true,powerPreference:'default'}} onCreated={({gl,camera})=>{repairCanvas(gl,wrap.current);camera.lookAt(0,.98,0);gl.toneMapping=THREE.ACESFilmicToneMapping;gl.toneMappingExposure=1.12;}}>
+ const wrap=useRef<HTMLDivElement>(null);const assets=useRunnerAssets([athlete]);
+ return <div className="hr-athlete-preview" ref={wrap} data-athlete={athlete} data-model-state={assets.ready?'ready':assets.failed?'error':'loading'}><PreviewBoundary><Canvas camera={{position:[0,1.12,3.5],fov:39,near:.1,far:15}} dpr={[1,1.2]} gl={{antialias:false,alpha:true,powerPreference:'default'}} onCreated={({gl,camera})=>{repairCanvas(gl,wrap.current);camera.lookAt(0,.98,0);gl.toneMapping=THREE.ACESFilmicToneMapping;gl.toneMappingExposure=1.12;}}>
   <ambientLight intensity={1.5}/><directionalLight position={[2,4,4]} intensity={2.4}/><directionalLight position={[-3,2,-2]} intensity={1.1} color="#ffd9b4"/><PreviewSpin athlete={athlete} outfit={outfit} animation={animation}/>
   <mesh rotation={[-Math.PI/2,0,0]} position={[0,-.015,0]}><circleGeometry args={[.72,40]}/><meshStandardMaterial color="#374151" roughness={.7}/></mesh>
- </Canvas></PreviewBoundary><div className="hr-preview-caption">{athleteName(athlete)}</div></div>;
+ </Canvas></PreviewBoundary>{!assets.ready&&<div className="hr-tv-model-loading"><img src={'./portraits/'+athlete+'.png'} alt=""/><span>{assets.failed?'Model unavailable':'Loading '+athleteName(athlete)+'…'}</span>{assets.failed&&<button className="hr-secondary" onClick={assets.retry}>Retry</button>}</div>}<div className="hr-preview-caption">{athleteName(athlete)}</div></div>;
 }
 function StatBar({label,value,xp,bonus}:{label:string;value:number;xp:number;bonus:number}){
  return <div className="hr-stat"><div><span>{label}</span><b>LV {value}{bonus>0&&<small> +{bonus}</small>}</b></div><div className="hr-stat-track"><i style={{width:(value===MAX_STAT?100:(xp%XP_PER_LEVEL))+'%'}}/></div><small>{value===MAX_STAT?'MAX LEVEL':(xp%XP_PER_LEVEL)+' / '+XP_PER_LEVEL+' XP'}</small></div>;
@@ -69,7 +71,7 @@ function RaceMenu({save,selected,setSelected,onStart}:{save:CareerSave;selected:
 }
 function AthletesMenu({save,update}:{save:CareerSave;update:(fn:(s:CareerSave)=>CareerSave)=>void}){
  const id=save.selected,a=save.athletes[id];
- return <div className="hr-athlete-grid"><div className="hr-panel hr-athlete-card"><div className="hr-athlete-tabs">{(['john','mary'] as AthleteId[]).map(k=><button key={k} className={id===k?'hr-selected':''} onClick={()=>update(s=>({...s,selected:k}))}>{athleteName(k)}{id===k&&<Check size={16}/>}</button>)}</div><AthletePreview athlete={id} outfit={a.outfit}/><StatPanel save={save}/></div>
+ return <div className="hr-athlete-grid"><div className="hr-panel hr-athlete-card"><div className="hr-athlete-tabs">{ATHLETE_IDS.map(k=><button key={k} aria-label={athleteName(k)} aria-pressed={id===k} className={id===k?'hr-selected':''} onFocus={()=>prefetchRunner(k)} onClick={()=>update(s=>({...s,selected:k}))}><img src={'./portraits/'+k+'.png'} alt=""/><span>{athleteName(k)}</span></button>)}</div><AthletePreview athlete={id} outfit={a.outfit}/><StatPanel save={save}/></div>
  <div className="hr-panel hr-customize"><h2>Customize {athleteName(id)}</h2><div className="hr-color-groups">{(Object.keys(palette) as (keyof Outfit)[]).map(k=><div key={k} className="hr-color-row"><strong>{k==='shirt'?'Jersey':k==='pants'?'Legwear':k==='shoes'?'Shoe color':k==='skin'?'Skin tone':'Hair'}</strong><div className="hr-swatches">{palette[k].map(color=><button key={color} type="button" title={color} aria-label={k+' '+color} style={{background:color}} className={a.outfit[k]===color?'hr-swatch hr-swatch-active':'hr-swatch'} onClick={()=>update(s=>({...s,athletes:{...s.athletes,[id]:{...s.athletes[id],outfit:{...s.athletes[id].outfit,[k]:color}}}}))}>{a.outfit[k]===color&&<Check size={15}/>}</button>)}</div></div>)}</div><label className="hr-name-label">Runner name<input maxLength={20} placeholder={athleteName(id)} value={save.name} onChange={e=>update(s=>({...s,name:e.target.value.slice(0,20)}))}/></label></div></div>;
 }
 function TrainingMenu({save,onTrain}:{save:CareerSave;onTrain:(stat:Stat)=>void}){

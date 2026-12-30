@@ -1,14 +1,15 @@
 import {getLevel,stats,type CareerSave,type LevelSpec,type ObstacleKind,type RaceResult} from './progression';
 import type {AthleteAnimState,AthleteId,RunnerAnimData} from '../types';
+import {ATHLETE_IDS,athleteName} from './athletes';
 import {LANE_CENTERS} from '../trackMath';
 export type Action='left'|'right'|'jump'|'roll'|'push'|'throw'|'boost';
 export type RaceObstacle={id:number;s:number;lane:number;kind:ObstacleKind};
-export type Pickup={id:number;s:number;lane:number;kind:'coin'|'ball';taken:boolean};
+export type Pickup={id:number;s:number;lane:number;kind:'coin'|'ball';taken:boolean;collector?:number;predictedCollector?:number};
 export type Runner={id:number;athlete:AthleteId;name:string;s:number;lat:number;lane:number;speed:number;maxSpeed:number;strength:number;y:number;vy:number;roll:number;slow:number;fall:number;push:number;pushDir:number;cooldown:number;boost:number;finished:number;seen:Set<number>;anim:RunnerAnimData;age:number;nextDecision:number;lastS:number};
 export type Shot={id:number;source:number;target:number;fromS:number;fromLat:number;age:number;duration:number;finished:boolean};
 export type PlayerResources={coins:number;balls:number;clears:number;power:number;callout:string;calloutTime:number;throwCooldown:number};
-export type DuelSetup={names:[string,string]};
-export type RaceState={second:PlayerResources|null;spec:LevelSpec;time:number;countdown:number;runners:Runner[];obstacles:RaceObstacle[];pickups:Pickup[];shots:Shot[];coins:number;balls:number;clears:number;power:number;callout:string;calloutTime:number;done:RaceResult|null;nextShot:number;random:()=>number;throwCooldown:number;};
+export type DuelSetup={names:string[];athletes?:AthleteId[];slots?:number[]};
+export type RaceState={humanCount:number;slots:number[];others:PlayerResources[];spec:LevelSpec;time:number;countdown:number;runners:Runner[];obstacles:RaceObstacle[];pickups:Pickup[];shots:Shot[];coins:number;balls:number;clears:number;power:number;callout:string;calloutTime:number;done:RaceResult|null;nextShot:number;random:()=>number;throwCooldown:number;};
 const clamp=(x:number,a:number,b:number)=>Math.max(a,Math.min(b,x));
 const rng=(seed:number)=>()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
 const smooth=(cur:number,to:number,rate:number,dt:number)=>cur+(to-cur)*(1-Math.exp(-rate*dt));
@@ -36,20 +37,25 @@ function runner(id:number,athlete:AthleteId,name:string,lane:number,s:number,max
  return {id,athlete,name,s,lat:LANE_CENTERS[lane],lane,speed:0,maxSpeed,strength,y:0,vy:0,roll:0,slow:0,fall:0,push:0,pushDir:1,cooldown:0,boost:0,finished:0,seen:new Set(),anim:anim(),age:0,nextDecision:0,lastS:s};
 }
 const freshResources=():PlayerResources=>({coins:0,balls:0,clears:0,power:28,callout:'',calloutTime:0,throwCooldown:0});
-export function playerResources(s:RaceState,id:number):PlayerResources|null{return id===0?s:id===1?s.second:null;}
+export function playerResources(s:RaceState,id:number):PlayerResources|null{return id===0?s:s.others[id-1]??null;}
 export function createRace(save:CareerSave,level:number,duel?:DuelSetup):RaceState{
- const spec=getLevel(level),st=stats(save),p=runner(0,save.selected,save.name.trim()||(save.selected==='john'?'John':'Mary'),1,0,st.maxSpeed,st.pushStrength);
- const rivals=Array.from({length:spec.opponents},(_,i)=>{
-  const lane=[2,0,3,1,2,0,3][i];return runner(i+1,i%2===0?(p.athlete==='john'?'mary':'john'):p.athlete,['Riley','Kai','Nova','Jules','Mika','Alex','Sam'][i],lane,i<3?0:-2.4-Math.floor((i-3)/4)*2.4,spec.aiSpeed+(i%3)*0.27,spec.aiStrength+(i%3===2?1:0));
- });
- if(duel){
-  // LAN versus is fair: both human athletes have identical effective stats
-  // adapted to the selected level, but keep their customized outfits.
-  const speed=Math.max(16.2,spec.aiSpeed+.65),strength=spec.aiStrength+1;
-  p.name=duel.names[0];p.maxSpeed=speed;p.strength=strength;
-  rivals[0]=runner(1,p.athlete==='john'?'mary':'john',duel.names[1],2,0,speed,strength);
+ const spec=getLevel(level),st=stats(save),humanCount=duel?Math.max(2,Math.min(8,duel.names.length)):1;
+ const selected:AthleteId[]=[];
+ for(let i=0;i<humanCount;i++){
+  const preferred=duel?.athletes?.[i]??(i===0?save.selected:undefined);
+  selected.push(preferred&&!selected.includes(preferred)?preferred:ATHLETE_IDS.find(a=>!selected.includes(a))!);
  }
- return {spec,time:0,countdown:3,runners:[p,...rivals],...course(spec),shots:[],...freshResources(),second:duel?freshResources():null,done:null,nextShot:0,random:rng(level*9127)};
+ const remaining=ATHLETE_IDS.filter(id=>!selected.includes(id));
+ const count=Math.max(humanCount,spec.opponents+1),runners:Runner[]=[];
+ const speed=Math.max(16.2,spec.aiSpeed+.65),strength=spec.aiStrength+1;
+ for(let i=0;i<count;i++){
+  const human=i<humanCount,athlete=human?selected[i]:remaining[i-humanCount],lane=[1,2,0,3][i%4];
+  const name=human?(duel?.names[i]||save.name.trim()||athleteName(athlete)):athleteName(athlete);
+  runners.push(runner(i,athlete,name,lane,i<4?0:-2.4,
+   human?(duel?speed:st.maxSpeed):spec.aiSpeed+((i-1)%3)*.27,
+   human?(duel?strength:st.pushStrength):spec.aiStrength+((i-1)%3===2?1:0)));
+ }
+ return {spec,time:0,countdown:3,runners,...course(spec),shots:[],...freshResources(),humanCount,slots:duel?.slots??Array.from({length:humanCount},(_,i)=>i),others:Array.from({length:humanCount-1},freshResources),done:null,nextShot:0,random:rng(level*9127)};
 }
 const tell=(s:RaceState,text:string,time=1.4,id=0)=>{const res=playerResources(s,id);if(res){res.callout=text;res.calloutTime=time;}};
 const jump=(r:Runner)=>{if(r.y<.04&&r.roll<=0&&r.fall<=0){r.vy=10.6;r.y=.025;return true;}return false;};
@@ -77,7 +83,7 @@ function chooseAI(s:RaceState,r:Runner){
  if(s.time>=r.nextDecision){
   r.nextDecision=s.time+1.2+s.random()*1.5;
   if(s.spec.level>=5&&r.cooldown<=0&&s.random()<.17){
-   const p=s.runners.slice(0,s.second?2:1).find(h=>!h.finished&&Math.abs(r.s-h.s)<1.9&&Math.abs(r.lat-h.lat)<1.8);if(p)attack(s,r,p);
+   const p=s.runners.slice(0,s.humanCount).find(h=>!h.finished&&Math.abs(r.s-h.s)<1.9&&Math.abs(r.lat-h.lat)<1.8);if(p)attack(s,r,p);
   }
  }
 }
@@ -88,16 +94,16 @@ function setAnim(r:Runner,state:AthleteAnimState,dt:number,oldLat:number){
 export function currentRank(s:RaceState,id=0):number{
  const p=s.runners[id];return 1+s.runners.filter(r=>r.id!==id&&(p.finished?(r.finished>0&&(r.finished<p.finished||(r.finished===p.finished&&r.id<id))):(r.finished>0||r.s>p.s+.025))).length;
 }
-export function stepRace(s:RaceState,dt:number,actions:Action[],secondActions:Action[]=[]){
+export function stepRace(s:RaceState,dt:number,actions:Action[],otherActions:Record<number,Action[]>={}){
  if(s.done)return;
  dt=clamp(dt,0,.05);if(dt<=0)return;
  if(s.countdown>0){s.countdown=Math.max(0,s.countdown-dt);return;}
  s.time+=dt;
- for(const res of [s,s.second])if(res){res.calloutTime=Math.max(0,res.calloutTime-dt);res.throwCooldown=Math.max(0,res.throwCooldown-dt);}
- for(const id of (s.second?[0,1]:[0])){
+ for(const res of [s,...s.others])if(res){res.calloutTime=Math.max(0,res.calloutTime-dt);res.throwCooldown=Math.max(0,res.throwCooldown-dt);}
+ for(let id=0;id<s.humanCount;id++){
  const p=s.runners[id],res=playerResources(s,id)!;
  if(p.finished)continue;
- for(const action of (id===0?actions:secondActions)){
+ for(const action of (id===0?actions:otherActions[id]??[])){
   if(action==='left'||action==='right')p.lane=clamp(p.lane+(action==='left'?-1:1),0,3);
   else if(action==='jump')jump(p);
   else if(action==='roll')roll(p);
@@ -135,7 +141,7 @@ export function stepRace(s:RaceState,dt:number,actions:Action[],secondActions:Ac
   }
   if(res){
    for(const item of s.pickups)if(!item.taken&&Math.abs(r.s-item.s)<1.25&&Math.abs(r.lat-LANE_CENTERS[item.lane])<.9&&r.y<1.1){
-    item.taken=true;if(item.kind==='coin'){res.coins+=5;res.power=Math.min(100,res.power+4);tell(s,'+5 COINS',.6,r.id);}else{res.balls=Math.min(3,res.balls+1);tell(s,'BALL COLLECTED',.8,r.id);}
+    item.taken=true;item.collector=r.id;if(item.kind==='coin'){res.coins+=5;res.power=Math.min(100,res.power+4);tell(s,'+5 COINS',.6,r.id);}else{res.balls=Math.min(3,res.balls+1);tell(s,'BALL COLLECTED',.8,r.id);}
    }
    res.power=Math.min(100,res.power+dt*1.6);
   }
@@ -147,11 +153,14 @@ export function stepRace(s:RaceState,dt:number,actions:Action[],secondActions:Ac
  }
  for(const shot of s.shots){if(shot.finished)continue;shot.age+=dt;if(shot.age>=shot.duration){shot.finished=true;const target=s.runners[shot.target];if(!target.finished){target.slow=Math.max(target.slow,2.1);tell(s,'DIRECT HIT — RIVAL SLOWED!',1,shot.source);tell(s,'HIT BY A BALL!',1,target.id);}}}
  s.shots=s.shots.filter(q=>!q.finished);
- const p=s.runners[0],p2=s.runners[1];
- if(p.finished&&(!s.second||p2.finished)){
+ const p=s.runners[0],humans=s.runners.slice(0,s.humanCount);
+ if(humans.every(r=>r.finished)){
   s.done={rank:currentRank(s),time:p.finished,coins:s.coins,clears:s.clears,level:s.spec.level};
-  if(s.second){const winner=p.finished<=p2.finished?0:1;s.done.duel={winner,players:[{name:p.name,rank:currentRank(s,0),time:p.finished,coins:s.coins},{name:p2.name,rank:currentRank(s,1),time:p2.finished,coins:s.second.coins}]};p2.anim.animState=winner===1?'victory':'defeat';p.anim.animState=winner===0?'victory':'defeat';}
-  else p.anim.animState=s.done.rank===1?'victory':'defeat';
+  if(s.humanCount>1){
+   const winner=humans.reduce((a,b)=>b.finished<a.finished?b:a).id;
+   s.done.duel={winner,players:humans.map(r=>({name:r.name,athlete:r.athlete,slot:s.slots[r.id],rank:currentRank(s,r.id),time:r.finished,coins:playerResources(s,r.id)!.coins}))};
+   humans.forEach(r=>r.anim.animState=r.id===winner?'victory':'defeat');
+  }else p.anim.animState=s.done.rank===1?'victory':'defeat';
  }
 }
 export function nextObstacle(s:RaceState,id=0){const p=s.runners[id];return s.obstacles.find(o=>o.s>=p.s&&o.lane===p.lane&&o.s-p.s<25);}

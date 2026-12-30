@@ -35,7 +35,7 @@ export interface Particle {
   [key: string]: any;
 }
 
-export type AthleteId = 'john' | 'mary';
+export type AthleteId = 'john' | 'mary' | 'kai' | 'nova' | 'riley' | 'jules' | 'mika' | 'sam';
 
 export type AthleteAnimState =
   | 'idle'

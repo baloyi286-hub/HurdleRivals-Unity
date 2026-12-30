@@ -55,4 +55,35 @@ public class ControllerServerTest {
             s.setPhase("finished");c.action("jump");Thread.sleep(100);assertEquals(0,new JSONObject(s.drainActions()).getJSONArray("2").length());
         }finally{if(a!=null)a.close();if(b!=null)b.close();if(c!=null)c.close();s.shutdown();}
     }
+    @Test public void eightPhonesAndFrozenRoster()throws Exception{
+        ControllerServer s=new ControllerServer(path->new ByteArrayInputStream((path.endsWith(".html")?"<html><head></head><body>Controller</body></html>":"controller").getBytes(StandardCharsets.UTF_8)));
+        Phone[] phones=new Phone[9]; Phone resumed=null;
+        try{
+            s.openLobby(true);
+            for(int i=0;i<8;i++){
+                phones[i]=new Phone(s.websocketPort());
+                assertTrue(phones[i].connectBlocking(5,TimeUnit.SECONDS));
+                phones[i].join("Player "+(i+1),String.format("%032x",i+1));
+                assertEquals(i,phones[i].waitFor("joined").getInt("slot"));
+            }
+            JSONObject room=new JSONObject(s.snapshot());assertEquals(8,room.getJSONArray("players").length());
+            java.util.Set<String> athletes=new java.util.HashSet<>();
+            for(int i=0;i<8;i++)athletes.add(room.getJSONArray("players").getJSONObject(i).getString("athlete"));
+            assertEquals(8,athletes.size());
+            phones[8]=new Phone(s.websocketPort());assertTrue(phones[8].connectBlocking(5,TimeUnit.SECONDS));
+            phones[8].join("Extra",String.format("%032x",99));assertTrue(phones[8].waitFor("error").getString("message").contains("8"));
+            assertTrue(s.setPhase("playing"));assertEquals(8,new JSONObject(s.snapshot()).getJSONArray("activeSlots").length());
+            for(int i=0;i<8;i++)phones[i].action(i%2==0?"jump":"roll");
+            Thread.sleep(250);
+            JSONObject actions=new JSONObject(s.drainActions());
+            for(int i=0;i<8;i++)assertEquals(i%2==0?"jump":"roll",actions.getJSONArray(String.valueOf(i+1)).getString(0));
+            phones[7].closeBlocking();until(()->s.snapshot().contains("\"phase\":\"paused\""));assertFalse(s.setPhase("playing"));
+            resumed=new Phone(s.websocketPort());assertTrue(resumed.connectBlocking(5,TimeUnit.SECONDS));resumed.join("Player 8",String.format("%032x",8));assertEquals(7,resumed.waitFor("joined").getInt("slot"));
+            assertTrue(s.setPhase("playing"));resumed.action("boost");Thread.sleep(100);assertEquals("boost",new JSONObject(s.drainActions()).getJSONArray("8").getString(0));
+            assertTrue(s.setPhase("finished"));assertTrue(s.setPhase("lobby"));
+            for(int i=1;i<7;i++)phones[i].closeBlocking();
+            until(()->{try{return !new JSONObject(s.snapshot()).getJSONArray("players").getJSONObject(6).getBoolean("connected");}catch(Exception e){return true;}});
+            assertTrue(s.setPhase("playing"));org.json.JSONArray active=new JSONObject(s.snapshot()).getJSONArray("activeSlots");assertEquals(2,active.length());assertEquals(0,active.getInt(0));assertEquals(7,active.getInt(1));
+        }finally{for(Phone phone:phones)if(phone!=null)phone.close();if(resumed!=null)resumed.close();s.shutdown();}
+    }
 }

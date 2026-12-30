@@ -1,8 +1,9 @@
 import type {AthleteId} from '../types';
+import {ATHLETE_IDS,defaultOutfit,isAthleteId,type Outfit} from './athletes';
+export type {Outfit} from './athletes';
 
 export type Stat = 'speed' | 'strength';
 export type GearSlot = 'shoes' | 'gloves';
-export type Outfit = {skin: string; hair: string; shirt: string; pants: string; shoes: string};
 export type AthleteProgress = {speedXp: number; strengthXp: number; outfit: Outfit; equipped: Record<GearSlot,string>};
 export type CareerSave = {version: 1; name: string; selected: AthleteId; coins: number; unlocked: number; owned: string[]; athletes: Record<AthleteId,AthleteProgress>; results: Record<number,{rank:number;time:number}>};
 export type Gear = {id:string; name:string; slot:GearSlot; cost:number; speed:number; strength:number; color:string; description:string};
@@ -20,12 +21,8 @@ export const GEAR: Gear[]=[
  {id:'power-gloves',name:'Power Gauntlets',slot:'gloves',cost:390,speed:0,strength:2,color:'#ef4444',description:'Reinforced sports gloves'},
  {id:'elite-gloves',name:'Champion Guards',slot:'gloves',cost:760,speed:0,strength:3,color:'#facc15',description:'Maximum competitive grip'},
 ];
-const defaults:Record<AthleteId,Outfit>={
- john:{skin:'#d6a279',hair:'#5b412a',shirt:'#2d3c44',pants:'#35424b',shoes:'#35484f'},
- mary:{skin:'#bf8965',hair:'#2f375e',shirt:'#f87935',pants:'#812d40',shoes:'#4d567c'},
-};
-const defaultAthlete=(id:AthleteId):AthleteProgress=>({speedXp:0,strengthXp:0,outfit:{...defaults[id]},equipped:{shoes:'starter-shoes',gloves:'starter-gloves'}});
-export const newSave=():CareerSave=>({version:1,name:'',selected:'john',coins:120,unlocked:1,owned:['starter-shoes','starter-gloves'],athletes:{john:defaultAthlete('john'),mary:defaultAthlete('mary')},results:{}});
+const defaultAthlete=(id:AthleteId):AthleteProgress=>({speedXp:0,strengthXp:0,outfit:defaultOutfit(id),equipped:{shoes:'starter-shoes',gloves:'starter-gloves'}});
+export const newSave=():CareerSave=>({version:1,name:'',selected:'john',coins:120,unlocked:1,owned:['starter-shoes','starter-gloves'],athletes:Object.fromEntries(ATHLETE_IDS.map(id=>[id,defaultAthlete(id)])) as Record<AthleteId,AthleteProgress>,results:{}});
 const int=(x:unknown,min:number,max:number,fallback:number)=>typeof x==='number'&&Number.isFinite(x)?Math.max(min,Math.min(max,Math.floor(x))):fallback;
 const validColor=(v:unknown)=>typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v);
 export function loadCareer():CareerSave{
@@ -34,11 +31,11 @@ export function loadCareer():CareerSave{
   const raw=JSON.parse(localStorage.getItem(SAVE_KEY)||'null');
   if(!raw||raw.version!==1)return base;
   base.name=typeof raw.name==='string'?raw.name.slice(0,20):'';
-  base.selected=raw.selected==='mary'?'mary':'john';
+  base.selected=isAthleteId(raw.selected)?raw.selected:'john';
   base.coins=int(raw.coins,0,999999,120);
   base.unlocked=int(raw.unlocked,1,LEVEL_COUNT,1);
   if(Array.isArray(raw.owned))base.owned=[...new Set([...base.owned,...raw.owned.filter((id:unknown)=>GEAR.some(g=>g.id===id))])];
-  for(const id of ['john','mary'] as AthleteId[]){
+  for(const id of ATHLETE_IDS){
    const a=raw.athletes?.[id];if(!a)continue;
    const dest=base.athletes[id];dest.speedXp=int(a.speedXp,0,(MAX_STAT-1)*XP_PER_LEVEL,0);dest.strengthXp=int(a.strengthXp,0,(MAX_STAT-1)*XP_PER_LEVEL,0);
    for(const k of Object.keys(dest.outfit) as (keyof Outfit)[])if(validColor(a.outfit?.[k]))dest.outfit[k]=a.outfit[k];
@@ -75,7 +72,7 @@ export function getLevel(n:number):LevelSpec{
  const chap=level<4?0:level<7?1:level<10?2:level<14?3:level<20?4:level<26?5:6;
  return {level,name:chapterNames[chap],distance:100+(level-1)*10,opponents:Math.min(7,1+Math.floor((level-1)/4.8)),aiSpeed:14.1+(level-1)*0.295,aiStrength:Math.min(12,1+Math.floor((level-1)/3)),rows:4+Math.floor((level-1)*0.62),hazards,reward:100+level*15};
 }
-export type RaceResult={rank:number;time:number;coins:number;clears:number;level:number;duel?:{winner:0|1;players:[{name:string;rank:number;time:number;coins:number},{name:string;rank:number;time:number;coins:number}]}};
+export type RaceResult={rank:number;time:number;coins:number;clears:number;level:number;duel?:{winner:number;players:{name:string;athlete:AthleteId;slot:number;rank:number;time:number;coins:number}[]}};
 export function recordRace(save:CareerSave,result:RaceResult):{save:CareerSave;reward:number;unlocked:boolean}{
  const spec=getLevel(result.level),won=result.rank===1,first=won&&(!save.results[result.level]||save.results[result.level].rank!==1);
  const reward=Math.max(0,Math.round((won?(first?spec.reward:spec.reward*.38):Math.max(12,Math.round(spec.reward*.16)))+result.coins+Math.min(60,result.clears*4)));

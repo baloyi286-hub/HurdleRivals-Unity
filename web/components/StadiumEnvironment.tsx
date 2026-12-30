@@ -149,11 +149,14 @@ interface CrowdSlot {
 function AnimatedSpectators({
   excitementRef,
   paused,
+  economical=false,
 }: {
   excitementRef: React.MutableRefObject<number>;
   paused: boolean;
+  economical?:boolean;
 }) {
   const COUNT = 340;
+  const lastUpdate=useRef(-1);
   const bodyMeshRef = useRef<THREE.InstancedMesh>(null);
   const headMeshRef = useRef<THREE.InstancedMesh>(null);
   const hairMeshRef = useRef<THREE.InstancedMesh>(null);
@@ -249,6 +252,9 @@ function AnimatedSpectators({
     if (!b || !h || !hr) return;
 
     const t = clock.getElapsedTime();
+    // The distant crowd does not need to animate at the local runner's rate.
+    if(economical&&t-lastUpdate.current<1/15)return;
+    lastUpdate.current=t;
     const excite = excitementRef.current;
     const bounceAmp = 0.14 + excite * 0.28;
     const freq = 4.2 + excite * 3.8;
@@ -489,11 +495,13 @@ export const StadiumEnvironment = React.memo(function StadiumEnvironment({
   excitementRef,
   paused,
   noPhysics = false,
+  economicalCrowd = false,
 }: {
   raceLength: number;
   excitementRef: React.MutableRefObject<number>;
   paused: boolean;
   noPhysics?: boolean;
+  economicalCrowd?:boolean;
 }) {
   // Procedural running surface: red rubber in career, original terracotta in legacy mode.
   const trackTex = useMemo(
@@ -866,7 +874,7 @@ export const StadiumEnvironment = React.memo(function StadiumEnvironment({
       ))}
 
       {/* Animated Cartoon Spectators filling the grandstands */}
-      <AnimatedSpectators excitementRef={excitementRef} paused={paused} />
+      <AnimatedSpectators excitementRef={excitementRef} paused={paused} economical={economicalCrowd} />
 
       {/* Starting Line & Blocks + Checkered Finish Arch */}
       <StartingLine />

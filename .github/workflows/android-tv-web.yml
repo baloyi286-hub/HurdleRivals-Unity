@@ -1,7 +1,7 @@
 name: Android TV - Playground Three.js
 on:
   push:
-    branches: [feature/playground-android-tv, main]
+    branches: [feature/playground-android-tv, feature/tv-eight-player, main]
     paths:
       - 'web/**'
       - 'android/**'
@@ -21,6 +21,7 @@ jobs:
           npm install --no-audit --no-fund
           node career/logic.test.mjs
           node career/duel.test.mjs
+          node career/roster.test.mjs
           node career/gestures.test.mjs
           npm run build
       - name: Bundle web assets inside Android TV APK
@@ -39,7 +40,7 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME"
           test -d "$ANDROID_HOME/platforms/android-35" || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35'
           test -d "$ANDROID_HOME/build-tools/35.0.0" || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0'
-      - name: Test embedded phone server (two real WebSocket clients)
+      - name: Test embedded phone server (eight real WebSocket clients)
         working-directory: android
         run: gradle --no-daemon testDebugUnitTest
       - name: Build APK
