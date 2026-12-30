@@ -5,7 +5,10 @@ import {ArrowLeft,ArrowRight,ArrowUp,Pause,Play,Zap,Coins,Target,RotateCw,Hand,F
 import {RiggedAthleteCharacter} from '../components/RiggedAthleteCharacter';
 import {useRunnerAssets} from '../components/runnerAssets';
 import {defaultOutfit,type Outfit} from './athletes';
-import {StadiumEnvironment} from '../components/StadiumEnvironment';
+import {CinematicStadium} from '../components/cinematic/CinematicStadium';
+import {CinematicLighting,CinematicPost,RaceParticles} from '../components/cinematic/CinematicLighting';
+import {softContactTexture} from '../components/cinematic/materials';
+import {RoundedBoxGeometry} from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import {createTrackSample,sampleTrack,LANE_CENTERS} from '../trackMath';
 import {createRace,currentRank,nextObstacle,stepRace,type RaceState,type Action,type Runner} from './engine';
 import type {CareerSave,RaceResult} from './progression';
@@ -26,6 +29,8 @@ function RaceRunners({race,save,paused,onlineOutfits}:{race:RaceState;save:Caree
  const refs=useRef<Record<number,THREE.Group|null>>({});
  const shadows=useRef<Record<number,THREE.Mesh|null>>({});
  const pose=useMemo(createTrackSample,[]);
+ const shadowTexture=useMemo(softContactTexture,[]);
+ useEffect(()=>()=>shadowTexture.dispose(),[shadowTexture]);
  const outfits=useMemo(()=>race.runners.map(r=>{
   if(onlineOutfits)return onlineOutfits[r.id];
   if(r.id===0)return save.athletes[save.selected].outfit;
@@ -35,13 +40,13 @@ function RaceRunners({race,save,paused,onlineOutfits}:{race:RaceState;save:Caree
  useFrame(()=>{
   for(const r of race.runners){sampleTrack(r.s,r.lat,pose);const group=refs.current[r.id],shadow=shadows.current[r.id];
    if(group){group.position.set(pose.x,r.y,pose.z);group.rotation.y=pose.rotY;}
-   if(shadow){shadow.position.set(pose.x,.035,pose.z);shadow.scale.setScalar(Math.max(.6,1-r.y*.18));}
+   if(shadow){shadow.position.set(pose.x,.035,pose.z);shadow.scale.setScalar(Math.max(.64,1+r.y*.27));(shadow.material as THREE.MeshBasicMaterial).opacity=Math.max(.16,.84-r.y*.35);}
   }
  });
  return <group>{race.runners.map(r=><group key={r.id}>
-  <RiggedAthleteCharacter ref={(g:THREE.Group|null)=>{refs.current[r.id]=g;}} athlete={r.athlete} animRef={animRefs[r.id]} castShadow={false} paused={paused} outfit={outfits[r.id]} isPlayer={r.id===0}/>
+  <RiggedAthleteCharacter ref={(g:THREE.Group|null)=>{refs.current[r.id]=g;}} athlete={r.athlete} animRef={animRefs[r.id]} castShadow={r.id===0} cinematic paused={paused} outfit={outfits[r.id]} isPlayer={r.id===0}/>
   <mesh ref={(g:THREE.Mesh|null)=>{shadows.current[r.id]=g;}} rotation={[-Math.PI/2,0,0]}>
-   <circleGeometry args={[.48,18]}/><meshBasicMaterial color="#20252c" transparent opacity={.32} depthWrite={false}/>
+   <planeGeometry args={[1.3,1.55]}/><meshBasicMaterial map={shadowTexture} transparent opacity={.82} depthWrite={false}/>
   </mesh>
  </group>)}</group>;
 }
@@ -49,12 +54,17 @@ function RaceRunners({race,save,paused,onlineOutfits}:{race:RaceState;save:Caree
 type Part={x:number;y:number;z:number;sx:number;sy:number;sz:number;ry?:number;shape:'box'|'cone'|'sphere';color:string;emissive?:boolean};
 const part=(x:number,y:number,z:number,sx:number,sy:number,sz:number,color:string,shape:Part['shape']='box',emissive=false):Part=>({x,y,z,sx,sy,sz,color,shape,emissive});
 function obstacleParts(kind:string):Part[]{
- if(kind==='hurdle')return [part(-.94,.51,0,.085,1.02,.12,'#f5f7fa'),part(.94,.51,0,.085,1.02,.12,'#f5f7fa'),part(0,1.02,0,2.07,.15,.13,'#ffffff'),...[-.77,-.25,.27,.79].map(x=>part(x,1.025,.074,.24,.15,.034,'#ef343c')),part(-.94,.055,.14,.18,.10,.48,'#213a8e'),part(.94,.055,.14,.18,.10,.48,'#213a8e')];
- if(kind==='roll')return [part(-.96,.88,0,.13,1.76,.17,'#7244c7'),part(.96,.88,0,.13,1.76,.17,'#7244c7'),part(0,1.25,0,2.13,.30,.42,'#8e50e9'),part(0,1.27,.225,1.40,.13,.025,'#ddc9ff'),part(0,1.63,0,.64,.18,.30,'#f7e293'),part(0,.05,.12,1.90,.02,.62,'#a888ff')];
- if(kind==='fire')return [part(0,.18,0,2.12,.36,.5,'#47272c'),part(0,.41,0,2.12,.20,.44,'#e64b20'),...[-.76,-.25,.27,.77].flatMap((x,i)=>[part(x,.98,0,.64,1.55+(i%2)*.22,.49,'#ef5627','cone',true),part(x,.78,.08,.37,1.08,.38,'#ffb223','cone',true)])];
- return [part(0,.07,0,2.04,.12,1.6,'#413747'),part(0,.14,0,1.65,.025,1.1,'#2a2432'),...[-.87,.87].map(x=>part(x,.16,0,.18,.04,1.5,'#e2c347')),...[-.54,0,.54].map(x=>part(x,.25,0,.26,.28,.26,'#746278','cone'))];
+ if(kind==='hurdle')return [
+  ...[-.94,.94].flatMap(x=>[part(x,.51,0,.09,1.02,.12,'#d7e2e5'),part(x,.055,.16,.21,.10,.54,'#26394a'),part(x,.16,.13,.15,.14,.23,'#647b88'),part(x,.93,0,.16,.22,.16,'#e6edef')]),
+  part(0,1.02,0,2.07,.15,.14,'#f7f0e2'),...[-.77,-.25,.27,.79].map(x=>part(x,1.025,.077,.24,.146,.025,'#ad3c33')),
+  part(0,.95,-.077,2.0,.025,.018,'#677987')];
+ if(kind==='roll')return [...[-.96,.96].flatMap(x=>[part(x,.88,0,.14,1.76,.18,'#354354'),part(x,.07,.13,.29,.14,.72,'#1e2b38'),part(x,.87,0,.18,.88,.20,'#684da2')]),part(0,1.25,0,2.13,.30,.42,'#573a91'),part(0,1.27,.225,1.40,.13,.025,'#e5d7ff'),part(0,1.63,0,.64,.18,.30,'#d8b85d'),part(0,.05,.12,1.9,.02,.62,'#8261c3')];
+ if(kind==='fire')return [part(0,.18,0,2.12,.36,.55,'#30323a'),part(0,.35,0,2.12,.12,.52,'#b26037'),...[-.78,-.26,.26,.78].flatMap((x,i)=>[part(x,.95,0,.52,1.45+(i%2)*.26,.40,'#e65722','cone',true),part(x,.77,.08,.32,1.04,.33,'#ffd36a','cone',true),part(x,.41,0,.21,.12,.21,'#1e242d')])];
+ return [part(0,.07,0,2.04,.12,1.6,'#343944'),part(0,.14,0,1.65,.025,1.1,'#252c36'),...[-.87,.87].map(x=>part(x,.16,0,.18,.04,1.5,'#e2c347')),...[-.54,0,.54].map(x=>part(x,.25,0,.26,.28,.26,'#8f9aa8','cone')),...[-.7,-.21,.28,.71].map(x=>part(x,.16,.58,.20,.035,.13,'#d1a94d'))];
 }
 function CourseObjects({race}:{race:RaceState}){
+ const contact=useMemo(()=>{const mat=new THREE.MeshBasicMaterial({map:softContactTexture(),transparent:true,depthWrite:false,opacity:.64});const geo=new THREE.PlaneGeometry(2.7,.88);geo.rotateX(-Math.PI/2);const mesh=new THREE.InstancedMesh(geo,mat,race.obstacles.length),o=new THREE.Object3D(),t=createTrackSample();race.obstacles.forEach((v,i)=>{sampleTrack(v.s,LANE_CENTERS[v.lane],t);o.position.set(t.x,.025,t.z);o.rotation.y=t.rotY;o.updateMatrix();mesh.setMatrixAt(i,o.matrix);});mesh.computeBoundingSphere();return mesh;},[race]);
+ useEffect(()=>()=>{contact.geometry.dispose();contact.material.map?.dispose();contact.material.dispose();THREE.InstancedMesh.prototype.dispose.call(contact);},[contact]);
  const batches=useMemo(()=>{
   const groups=new Map<string,{shape:Part['shape'];color:string;emissive:boolean;matrices:any[]}>();
   const root=new THREE.Object3D(),dummy=new THREE.Object3D(),pose=createTrackSample();
@@ -67,18 +77,31 @@ function CourseObjects({race}:{race:RaceState}){
    }
   }
   return Array.from(groups.values()).map(g=>{
-   const geometry=g.shape==='cone'?new THREE.ConeGeometry(.5,1,6):g.shape==='sphere'?new THREE.SphereGeometry(.5,10,8):new THREE.BoxGeometry(1,1,1);
-   const material=new THREE.MeshStandardMaterial({color:g.color,roughness:.58,emissive:g.emissive?g.color:'#000000',emissiveIntensity:g.emissive?.45:0});
-   const mesh=new THREE.InstancedMesh(geometry,material,g.matrices.length);g.matrices.forEach((m,i)=>mesh.setMatrixAt(i,m));mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();return mesh;
+   const geometry=g.shape==='cone'?(g.emissive?new THREE.LatheGeometry([new THREE.Vector2(.22,-.5),new THREE.Vector2(.43,-.32),new THREE.Vector2(.46,-.1),new THREE.Vector2(.28,.14),new THREE.Vector2(.17,.36),new THREE.Vector2(.015,.5)],8):new THREE.ConeGeometry(.5,1,6)):g.shape==='sphere'?new THREE.SphereGeometry(.5,10,8):new RoundedBoxGeometry(1,1,1,1,.07);
+   const material=new THREE.MeshStandardMaterial({color:g.color,roughness:g.emissive?.33:.47,metalness:g.emissive?0:.16,emissive:g.emissive?g.color:'#000000',emissiveIntensity:g.emissive?1.25:0});
+   if(g.emissive&&g.shape==='cone'){
+    const flameTime={value:0};material.userData.flameTime=flameTime;
+    material.onBeforeCompile=(shader:any)=>{
+     shader.uniforms.flameTime=flameTime;shader.vertexShader='uniform float flameTime; varying float vFlameHeight;\n'+shader.vertexShader;
+     shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+       vFlameHeight=position.y+.5; float ph=flameTime*7.0+position.y*3.5;
+       transformed.x+=sin(ph)*vFlameHeight*.17; transformed.y+=sin(ph*.71)*vFlameHeight*.11;`);
+     shader.fragmentShader='varying float vFlameHeight;\n'+shader.fragmentShader;
+     shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`outgoingLight+=mix(vec3(1.0,.62,.15),vec3(.25,.035,.008),vFlameHeight)*.48;
+       #include <opaque_fragment>`);
+    };material.customProgramCacheKey=()=>'hr-fire-shader-v1';
+   }
+   const mesh=new THREE.InstancedMesh(geometry,material,g.matrices.length);g.matrices.forEach((m,i)=>mesh.setMatrixAt(i,m));mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();mesh.castShadow=!g.emissive;mesh.receiveShadow=true;return mesh;
   });
  },[race]);
- useEffect(()=>()=>batches.forEach(m=>{m.geometry.dispose();m.material.dispose();m.dispose?.();}),[batches]);
+ useEffect(()=>()=>batches.forEach(m=>{m.geometry.dispose();m.material.dispose();THREE.InstancedMesh.prototype.dispose.call(m);}),[batches]);
  const pickups=useRef<Record<number,THREE.Group|null>>({});
  const pickupVisuals=useMemo(()=>race.pickups.map(()=>createPickupVisual()),[race]);
  const receiverPose=useMemo(createTrackSample,[]);
  const pickupPoses=useMemo(()=>race.pickups.map(i=>{const p=createTrackSample();sampleTrack(i.s,LANE_CENTERS[i.lane],p);return p;}),[race]);
  useFrame(({clock},dt)=>{
   const t=clock.elapsedTime;
+  for(const mesh of batches)if(mesh.material.userData.flameTime)mesh.material.userData.flameTime.value=t;
   for(let n=0;n<race.pickups.length;n++){
    const item=race.pickups[n],g=pickups.current[item.id];if(!g)continue;
    const v=updatePickupVisual(pickupVisuals[n],item,dt);
@@ -95,9 +118,15 @@ function CourseObjects({race}:{race:RaceState}){
    }else{g.position.set(origin.x,bob,origin.z);g.scale.setScalar(1);g.rotation.y=t*1.8;}
   }
  });
- return <group>{batches.map((mesh,i)=><primitive key={i} object={mesh} dispose={null}/>)}{race.pickups.map((i,n)=><group key={i.id} ref={(g:THREE.Group|null)=>{pickups.current[i.id]=g;}} position={[pickupPoses[n].x,.75,pickupPoses[n].z]}>
-  {i.kind==='coin'?<mesh rotation={[Math.PI/2,0,0]}><cylinderGeometry args={[.24,.24,.11,16]}/><meshStandardMaterial color="#facc15" emissive="#a45e09" emissiveIntensity={.45} metalness={.45} roughness={.28}/></mesh>:<mesh><sphereGeometry args={[.25,12,10]}/><meshStandardMaterial color="#31ddf7" emissive="#148cae" emissiveIntensity={.5}/></mesh>}
-  <mesh rotation={[Math.PI/2,0,0]}><torusGeometry args={[.34,.027,6,16]}/><meshBasicMaterial color={i.kind==='coin'?'#fff1b7':'#b4f9ff'}/></mesh>
+ return <group><primitive object={contact} dispose={null}/>{batches.map((mesh,i)=><primitive key={i} object={mesh} dispose={null}/>)}{race.pickups.map((i,n)=><group key={i.id} ref={(g:THREE.Group|null)=>{pickups.current[i.id]=g;}} position={[pickupPoses[n].x,.75,pickupPoses[n].z]}>
+  {i.kind==='coin'?<group>
+   <mesh rotation={[Math.PI/2,0,0]}><cylinderGeometry args={[.24,.24,.095,24]}/><meshStandardMaterial color="#e4ad39" metalness={.82} roughness={.27} emissive="#3a2307" emissiveIntensity={.12}/></mesh>
+   {[-.053,.053].map(z=><group key={z} position={[0,0,z]}>
+   <mesh><torusGeometry args={[.205,.023,6,24]}/><meshStandardMaterial color="#ffe5a0" metalness={.72} roughness={.26}/></mesh>
+   <mesh rotation={[Math.PI/4,0,Math.PI/4]}><boxGeometry args={[.13,.13,.018]}/><meshStandardMaterial color="#ffd27a" metalness={.70} roughness={.38}/></mesh></group>)}
+  </group>:<group><mesh><sphereGeometry args={[.25,18,12]}/><meshPhysicalMaterial color="#249ab9" metalness={.35} roughness={.20} clearcoat={1} clearcoatRoughness={.2} emissive="#17647b" emissiveIntensity={.46}/></mesh>
+  {[0,Math.PI/2].map(a=><mesh key={a} rotation={[a,0,a]}><torusGeometry args={[.251,.017,6,24]}/><meshStandardMaterial color="#c2f5f8" emissive="#3bafbb" emissiveIntensity={.65} metalness={.3}/></mesh>)}</group>}
+  <mesh rotation={[Math.PI/2,0,0]}><torusGeometry args={[.33,.013,5,24]}/><meshBasicMaterial color={i.kind==='coin'?'#ffda8b':'#7fe8f9'} transparent opacity={.85}/></mesh>
  </group>)}</group>;
 }
 function Projectiles({race}:{race:RaceState}){
@@ -107,38 +136,47 @@ function Projectiles({race}:{race:RaceState}){
 }
 type Hud={animation:string;height:number;lane:number;rank:number;progress:number;countdown:number;time:number;balls:number;coins:number;power:number;message:string;next:string;nextDistance:number;speed:number;opponents:{name:string;progress:number;id:number}[]};
 function snapshot(race:RaceState):Hud{const p=race.runners[0],n=nextObstacle(race);return {animation:p.anim.animState,height:p.y,lane:p.lane,rank:currentRank(race),progress:p.s/race.spec.distance,countdown:Math.ceil(race.countdown),time:race.time,balls:race.balls,coins:race.coins,power:race.power,message:race.calloutTime>0?race.callout:'',next:n?hazardNames[n.kind]:'',nextDistance:n?Math.round(n.s-p.s):0,speed:Math.round(p.speed*3.6),opponents:race.runners.slice(1).map(r=>({name:r.name,progress:Math.max(0,r.s/race.spec.distance),id:r.id}))};}
+type GraphicsMode='auto'|'cinematic'|'performance';
 type OnlineControls={frame:(dt:number)=>void;action:(a:Action)=>void;connected:boolean;outfits:Outfit[];loading:boolean;onRenderReady:()=>void;cancel?:()=>void};
-const RaceWorld=React.memo(function RaceWorld({race,save,paused,queue,onHud,onDone,online}:{race:RaceState;save:CareerSave;paused:boolean;queue:React.MutableRefObject<Action[]>;onHud:(h:Hud)=>void;onDone:(r:RaceResult)=>void;online?:OnlineControls}){
- const excitement=useRef(.3),pose=useMemo(createTrackSample,[]),ahead=useMemo(createTrackSample,[]),desired=useMemo(()=>new THREE.Vector3(),[]),look=useMemo(()=>new THREE.Vector3(),[]);
+const RaceWorld=React.memo(function RaceWorld({race,save,paused,queue,onHud,onDone,online,graphics}:{race:RaceState;save:CareerSave;paused:boolean;queue:React.MutableRefObject<Action[]>;onHud:(h:Hud)=>void;onDone:(r:RaceResult)=>void;online?:OnlineControls;graphics:GraphicsMode}){
+ const pose=useMemo(createTrackSample,[]),ahead=useMemo(createTrackSample,[]),desired=useMemo(()=>new THREE.Vector3(),[]),look=useMemo(()=>new THREE.Vector3(),[]);
  const hudAccum=useRef(0),finished=useRef(false),cameraReady=useRef(false);
- const renderBudget=useRef({elapsed:0,frames:0,fast:0,dpr:1}),warmFrames=useRef(0);
+ const renderBudget=useRef({elapsed:0,frames:0,fast:0,dpr:1.25,slow:0}),warmFrames=useRef(0),quality=useRef(2);
  useFrame(({camera,size,setDpr},delta)=>{
-  if(online){
-   // Keep the local animation/input loop responsive on lower-end phones.
-   // Dynamically reduce pixel fill only; the same models and track are used.
+  if(graphics!=='auto'){
+   const b=renderBudget.current,target=graphics==='cinematic'?1.5:.85;
+   quality.current=graphics==='cinematic'?2:0;if(b.dpr!==target){b.dpr=target;setDpr(target);}b.elapsed=0;b.frames=0;b.fast=0;b.slow=0;
+  }else{
+   // Scale pixel fill, optional screen effects and distant crowd detail, not
+   // simulation precision or the core stadium/runner assets.
    const b=renderBudget.current;b.elapsed+=Math.min(delta,.5);b.frames++;
    if(b.elapsed>=.8){
     const fps=b.frames/b.elapsed;
-    if(fps<32&&b.dpr>.65){b.dpr=Math.max(.65,b.dpr-.15);setDpr(b.dpr);b.fast=0;}
-    else if(fps>53&&b.dpr<1){if(++b.fast>=4){b.dpr=Math.min(1,b.dpr+.15);setDpr(b.dpr);b.fast=0;}}
+    if(fps<27){if(++b.slow>=2)quality.current=0;}else if(fps>48){b.slow=0;if(b.fast>=2||quality.current===2)quality.current=2;}else b.slow=0;
+    if(fps<30&&b.dpr>.75){b.dpr=Math.max(.75,b.dpr-.15);setDpr(b.dpr);b.fast=0;}
+    else if(fps>53&&b.dpr<1.25){if(++b.fast>=4){quality.current=2;b.dpr=Math.min(1.25,b.dpr+.15);setDpr(b.dpr);b.fast=0;}}
     else b.fast=0;
     b.elapsed=0;b.frames=0;
    }
+  }
+  if(online){
    online.frame(delta);
    if(warmFrames.current<3&&++warmFrames.current===3)online.onRenderReady();
   }
   else if(!paused&&!race.done){let remain=Math.min(delta,.15),actions=queue.current.splice(0);while(remain>.0001){const dt=Math.min(remain,1/60);stepRace(race,dt,actions);actions=[];remain-=dt;}}
   else queue.current.length=0;
   const p=race.runners[0];sampleTrack(p.s,p.lat,pose);sampleTrack(p.s+8.5,p.lat*.65,ahead);
-  const portrait=size.height>size.width,dist=portrait?6.35:4.9;
-  desired.set(pose.x-pose.tx*dist,portrait?3.55+p.y*.2:2.83+p.y*.22,pose.z-pose.tz*dist);
+  const portrait=size.height>size.width,dist=portrait?7.45:4.9;
+  desired.set(pose.x-pose.tx*dist,portrait?3.8+p.y*.2:2.83+p.y*.22,pose.z-pose.tz*dist);
   look.set(ahead.x,1.1+p.y*.19,ahead.z);
   if(!cameraReady.current){camera.position.copy(desired);cameraReady.current=true;}else camera.position.lerp(desired,1-Math.exp(-Math.min(delta,.15)*9));camera.lookAt(look);
+  if(camera instanceof THREE.PerspectiveCamera){const fov=THREE.MathUtils.lerp(camera.fov,(portrait?62:58)+(p.boost>0?4:0),1-Math.exp(-Math.min(delta,.15)*5));if(Math.abs(camera.fov-fov)>.025){camera.fov=fov;camera.updateProjectionMatrix();}}
   hudAccum.current+=delta;if(hudAccum.current>.085){hudAccum.current=0;onHud(snapshot(race));}
   if(race.done&&!finished.current){finished.current=true;onDone(race.done);}
  },-1);
  return <>
-  <StadiumEnvironment raceLength={race.spec.distance} excitementRef={excitement} paused={paused} noPhysics economicalCrowd={!!online}/>
+  <CinematicStadium raceLength={race.spec.distance} level={race.spec.level} quality={quality}/>
+  <CinematicLighting race={race} quality={quality}/><RaceParticles race={race} paused={paused}/><CinematicPost race={race} quality={quality} force={graphics==='cinematic'}/>
   <CourseObjects race={race}/><RaceRunners race={race} save={save} paused={online?false:paused} onlineOutfits={online?.outfits}/><Projectiles race={race}/>
  </>;
 });
@@ -161,6 +199,8 @@ export default function CareerRace(props:RaceProps){
 }
 export function LoadedCareerRace({save,level,onDone,onExit,race,online}:RaceProps&{race:RaceState;online?:OnlineControls}){
  const queue=useRef<Action[]>([]),canvas=useRef<HTMLDivElement>(null);
+ const [graphics,setGraphics]=useState<GraphicsMode>(()=>{try{const v=localStorage.getItem('hr-mobile-graphics-v1');return v==='cinematic'||v==='performance'?v:'auto';}catch{return 'auto';}});
+ useEffect(()=>{try{localStorage.setItem('hr-mobile-graphics-v1',graphics);}catch{}},[graphics]);
  const [paused,setPaused]=useState(false),[hud,setHud]=useState(()=>snapshot(race)),[confirmExit,setConfirmExit]=useState(false);
  const push=(a:Action)=>{if(paused||race.done||race.countdown>0||race.runners[0].finished)return;if(online){if(online.connected&&!online.loading)online.action(a);return;}if(queue.current.length<12)queue.current.push(a);};
  const active=!paused&&hud.countdown===0&&(!online||(online.connected&&!online.loading))&&!race.runners[0].finished;
@@ -193,10 +233,8 @@ export function LoadedCareerRace({save,level,onDone,onExit,race,online}:RaceProp
   onLostPointerCapture={e=>gestures.cancel(e.pointerId)}
   onContextMenu={e=>{if(active&&!(e.target instanceof Element&&e.target.closest('button')))e.preventDefault();}}>
   <div className="hr-race-canvas" ref={canvas}>
-   <RaceError onExit={onExit}><Canvas dpr={online?1:[1,1.2]} shadows={false} camera={{fov:58,near:.1,far:420,position:[44.8,3,41]}} gl={{antialias:false,powerPreference:online?'high-performance':'default',alpha:false}} onCreated={({gl})=>{repairCanvas(gl,canvas.current);gl.toneMapping=THREE.ACESFilmicToneMapping;gl.toneMappingExposure=1.1;}}>
-    <color attach="background" args={['#8ad6ff']}/><fog attach="fog" args={['#b9e5ff',75,230]}/>
-    <ambientLight intensity={.72}/><hemisphereLight args={['#edf8ff','#9fc286',1.5]}/><directionalLight position={[40,50,20]} intensity={2}/>
-    <RaceWorld race={race} save={save} paused={paused} queue={queue} onHud={setHud} onDone={onDone} online={online}/>
+   <RaceError onExit={onExit}><Canvas dpr={1.25} shadows={{type:THREE.PCFSoftShadowMap}} camera={{fov:62,near:.1,far:420,position:[44.8,3,41]}} gl={{antialias:true,powerPreference:'high-performance',alpha:false}} onCreated={({gl})=>{repairCanvas(gl,canvas.current);gl.toneMapping=THREE.ACESFilmicToneMapping;gl.toneMappingExposure=.94;gl.shadowMap.type=THREE.PCFSoftShadowMap;}}>
+    <RaceWorld race={race} save={save} paused={paused} queue={queue} onHud={setHud} onDone={onDone} online={online} graphics={graphics}/>
    </Canvas></RaceError>
   </div>
   <div className="hr-race-top">
@@ -212,6 +250,6 @@ export function LoadedCareerRace({save,level,onDone,onExit,race,online}:RaceProp
   {hud.next&&hud.countdown===0&&<div className="hr-next-hazard">{hud.next} <b>{hud.nextDistance} m</b></div>}
   <div className="hr-power"><Zap size={14}/><div><i style={{width:hud.power+'%'}}/></div><b>{Math.floor(hud.power)}%</b></div>
   <div className="hr-race-controls"><div className="hr-steer">{button('left','Left',<ArrowLeft/>)}{button('right','Right',<ArrowRight/>)}</div><div className="hr-actions">{button('throw','Throw',<Target/>,hud.balls?'hr-active':'hr-muted')}{button('push','Push',<Hand/>)}{button('boost','Boost',<Zap/>,hud.power>=35?'hr-active':'hr-muted')}{button('roll','Roll',<RotateCw/>,'hr-roll')}{button('jump','Jump',<ArrowUp/>,'hr-jump')}</div></div>
-  {paused&&<div className="hr-overlay"><div className="hr-modal" role="dialog" aria-label="Race paused"><h2>{confirmExit?'Leave race?':online?'Race menu':'Race paused'}</h2><p>{confirmExit?'You will leave this race.':online?'Online races cannot be paused. Your runner continues while this menu is open.':'Your race will continue from exactly where you stopped.'}</p>{!confirmExit&&<p className="hr-gesture-help">Swipe up to jump, down to roll, left or right to steer. Tap to push, double tap to boost. Use Throw to launch a ball.</p>}{confirmExit?<><button className="hr-primary" onClick={onExit}>Leave race</button><button className="hr-secondary" onClick={()=>setConfirmExit(false)}>Keep playing</button></>:<><button className="hr-primary" onClick={()=>setPaused(false)}><Play size={18}/> Resume</button><button className="hr-secondary" onClick={()=>setConfirmExit(true)}>Exit to career</button></>}</div></div>}
+  {paused&&<div className="hr-overlay"><div className="hr-modal" role="dialog" aria-label="Race paused"><h2>{confirmExit?'Leave race?':online?'Race menu':'Race paused'}</h2><p>{confirmExit?'You will leave this race.':online?'Online races cannot be paused. Your runner continues while this menu is open.':'Your race will continue from exactly where you stopped.'}</p>{!confirmExit&&<p className="hr-gesture-help">Swipe up to jump, down to roll, left or right to steer. Tap to push, double tap to boost. Use Throw to launch a ball.</p>}{!confirmExit&&<label className="hr-graphics-setting">Graphics quality<select aria-label="Graphics quality" value={graphics} onChange={e=>setGraphics(e.target.value as GraphicsMode)}><option value="auto">Auto (recommended)</option><option value="cinematic">Cinematic</option><option value="performance">Performance</option></select></label>}{confirmExit?<><button className="hr-primary" onClick={onExit}>Leave race</button><button className="hr-secondary" onClick={()=>setConfirmExit(false)}>Keep playing</button></>:<><button className="hr-primary" onClick={()=>setPaused(false)}><Play size={18}/> Resume</button><button className="hr-secondary" onClick={()=>setConfirmExit(true)}>Exit to career</button></>}</div></div>}
  </div>;
 }

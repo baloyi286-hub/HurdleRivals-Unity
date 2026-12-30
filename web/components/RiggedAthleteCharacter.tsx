@@ -35,12 +35,13 @@ function selectClip(data: RunnerAnimData): Clip {
 }
 const cyclic: ReadonlySet<Clip> = new Set(['Idle','Crouch','Run','Victory','Defeat']);
 
-function AnimatedModel({gltf, animRef, castShadow = true, paused = false, outfit}: {
+function AnimatedModel({gltf, animRef, castShadow = true, paused = false, outfit, cinematic=false}: {
   gltf: GLTF;
   animRef: React.MutableRefObject<RunnerAnimData>;
   castShadow?: boolean;
   paused?: boolean;
   outfit?: Partial<Outfit>;
+  cinematic?: boolean;
 }) {
   const lean = useRef<THREE.Group>(null);
   const aura = useRef<THREE.Mesh>(null);
@@ -53,14 +54,32 @@ function AnimatedModel({gltf, animRef, castShadow = true, paused = false, outfit
     const recolor = (original: any) => {
       const name=String(original.name ?? '');
       const color = name.startsWith('Skin |') ? outfit?.skin : (/Rich chestnut|Midnight indigo/.test(name)||name.startsWith('Hair |')) ? outfit?.hair : name.startsWith('Training top |') ? outfit?.shirt : name.startsWith('Legwear |') ? outfit?.pants : name==='Shoe upper' ? outfit?.shoes : undefined;
-      if (!color || !original.color) return original;
-      const material=original.clone();material.color.set(color);customMaterials.push(material);return material;
+      if ((!color&&!cinematic) || !original.color) return original;
+      const material=original.clone();if(color)material.color.set(color);
+      if(cinematic&&material.isMeshStandardMaterial){
+        if(name.startsWith('Skin |')){material.roughness=.56;material.metalness=0;material.emissive.copy(material.color);material.emissiveIntensity=.025;
+          // Mobile-friendly thin-surface scattering: a subtle warm transmission
+          // lobe on skin facing away from the afternoon key light.
+          material.onBeforeCompile=(shader:any)=>{
+            shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+              vec3 skinSun=normalize((viewMatrix*vec4(-0.22,0.30,-0.928,0.0)).xyz);
+              float skinTransmission=pow(max(0.0,dot(-normal,skinSun)),2.1);
+              outgoingLight+=diffuseColor.rgb*vec3(0.22,0.075,0.025)*skinTransmission;
+              #include <opaque_fragment>`);
+          };
+          material.customProgramCacheKey=()=>'hr-skin-transmission-v1';
+        }
+        else if(/Hair |Rich chestnut|Midnight indigo/.test(name)){material.roughness=.37;material.metalness=.025;}
+        else if(/Training top|Legwear/.test(name)){material.roughness=.82;material.metalness=0;}
+        else if(/Shoe/.test(name)){material.roughness=.53;}
+      }
+      customMaterials.push(material);return material;
     };
     scene.traverse((object) => {
       if (object instanceof THREE.Mesh) {
         object.castShadow = castShadow;
         object.receiveShadow = false;
-        if (outfit) object.material = Array.isArray(object.material) ? object.material.map(recolor) : recolor(object.material);
+        if (outfit||cinematic) object.material = Array.isArray(object.material) ? object.material.map(recolor) : recolor(object.material);
         // Bind-pose bounds are unreliable for extreme animated poses on skinned meshes.
         if (object instanceof THREE.SkinnedMesh) object.frustumCulled = false;
       }
@@ -68,7 +87,7 @@ function AnimatedModel({gltf, animRef, castShadow = true, paused = false, outfit
     const mixer = new THREE.AnimationMixer(scene);
     const actions = new Map(gltf.animations.map((clip) => [clip.name, mixer.clipAction(clip)]));
     return {scene, mixer, actions, customMaterials};
-  }, [gltf, castShadow, outfit]);
+  }, [gltf, castShadow, outfit, cinematic]);
   const active = useRef<{name: Clip; action: ReturnType<typeof THREE.AnimationMixer.prototype.clipAction>} | null>(null);
 
   useEffect(() => {
@@ -123,7 +142,7 @@ function AnimatedModel({gltf, animRef, castShadow = true, paused = false, outfit
       const roll = name === 'Stumble' && data.animState === 'pushed' ? -data.pushDir * 0.22 : -data.lateralLean * 0.16;
       lean.current.rotation.z = THREE.MathUtils.lerp(lean.current.rotation.z, roll, Math.min(1, dt * 10));
     }
-    if (aura.current) aura.current.visible = data.surging;
+    if (aura.current) aura.current.visible = data.surging&&!cinematic;
   });
 
   return (
@@ -137,13 +156,13 @@ function AnimatedModel({gltf, animRef, castShadow = true, paused = false, outfit
   );
 }
 
-export const RiggedAthleteCharacter = forwardRef<THREE.Group, AthleteCharacterProps & {paused?: boolean; outfit?: Partial<Outfit>}>(
-  function RiggedAthleteCharacter({athlete, animRef, castShadow, paused, outfit}, ref) {
+export const RiggedAthleteCharacter = forwardRef<THREE.Group, AthleteCharacterProps & {paused?: boolean; outfit?: Partial<Outfit>; cinematic?:boolean}>(
+  function RiggedAthleteCharacter({athlete, animRef, castShadow, paused, outfit, cinematic}, ref) {
     useRunnerAssets([athlete]);
     const asset=getRunner(athlete);
     return (
       <group ref={ref}>
-        {asset&&<AnimatedModel key={athlete} gltf={asset} animRef={animRef} castShadow={castShadow} paused={paused} outfit={outfit} />}
+        {asset&&<AnimatedModel key={athlete} gltf={asset} animRef={animRef} castShadow={castShadow} paused={paused} outfit={outfit} cinematic={cinematic} />}
       </group>
     );
   }
