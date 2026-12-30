@@ -14,14 +14,16 @@ function ribbon(a:number,b:number,ya:number,yb:number,from=0,to=LAP,spacing=2,ti
  const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(pos,3));geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));geo.setIndex(idx);geo.computeVertexNormals();return geo;
 }
 type Placement={s:number,l:number,y:number,w:number,h:number,d:number,color?:string|number,rot?:number;tilt?:number};
+const solidMats=new WeakMap<T.Material,T.Material>();
+function solidMaterial(mat:T.Material){if(mat.side!==T.DoubleSide||mat.transparent)return mat;let solid=solidMats.get(mat);if(!solid){solid=mat.clone();solid.side=T.FrontSide;solidMats.set(mat,solid);}return solid;}
 function batch(geo:any,mat:T.Material,items:Placement[],shadow=false){
- const mesh=new T.InstancedMesh(geo,mat,items.length),o=new T.Object3D(),c=new T.Color(),t=createTrackSample();
+ const mesh=new T.InstancedMesh(geo,geo.type==='BoxGeometry'||geo.type==='SphereGeometry'?solidMaterial(mat):mat,items.length),o=new T.Object3D(),c=new T.Color(),t=createTrackSample();
  items.forEach((v,i)=>{sampleTrack(v.s,v.l,t);o.position.set(t.x,v.y,t.z);o.rotation.set(0,t.rotY+(v.rot||0),0);o.rotateZ(v.tilt??0);o.scale.set(v.w,v.h,v.d);o.updateMatrix();mesh.setMatrixAt(i,o.matrix);if(v.color!==undefined)mesh.setColorAt(i,c.set(v.color));});mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();mesh.receiveShadow=true;mesh.castShadow=shadow;return mesh;
 }
 const standard=(color:string|number,roughness=.82,metalness=0)=>new T.MeshStandardMaterial({color,roughness,metalness,side:T.DoubleSide});
 function addRibbon(root:T.Group,mat:T.Material,...args:Parameters<typeof ribbon>){const m=new T.Mesh(ribbon(...args),mat);m.receiveShadow=true;root.add(m);return m;}
 function box(root:T.Group,mat:T.Material,s:number,l:number,y:number,w:number,h:number,d:number,rot=0){
- const t=createTrackSample();sampleTrack(s,l,t);const m=new T.Mesh(new T.BoxGeometry(w,h,d),mat);m.position.set(t.x,y,t.z);m.rotation.y=t.rotY+rot;m.receiveShadow=true;root.add(m);return m;
+ const t=createTrackSample();sampleTrack(s,l,t);const m=new T.Mesh(new T.BoxGeometry(w,h,d),solidMaterial(mat));m.position.set(t.x,y,t.z);m.rotation.y=t.rotY+rot;m.receiveShadow=true;root.add(m);return m;
 }
 const panelMaterials=new WeakMap<T.Texture,T.MeshStandardMaterial>();
 function panel(root:T.Group,tex:T.Texture,s:number,l:number,y:number,w:number,h:number){
@@ -96,7 +98,7 @@ function makeVenue(distance:number,level:number,compact:boolean){
  }
  for(let sector=0;sector<8;sector++){
   const filter=(v:Placement)=>Math.floor(v.s/LAP*8)===sector;
-  root.add(batch(new T.BoxGeometry(1,1,1),seat,seats.filter(filter)),batch(new T.BoxGeometry(1,1,1),seat,backs.filter(filter)));
+  root.add(batch(new T.BoxGeometry(1,1,1),seat,[...seats.filter(filter),...backs.filter(filter)]));
   const bodies=batch(new T.SphereGeometry(.5,6,4),crowd,people.filter(filter)),faces=batch(new T.SphereGeometry(.5,6,4),skin,heads.filter(filter));
   bodies.name=faces.name='spectators';root.add(bodies,faces);
  }
@@ -175,17 +177,28 @@ function makeVenue(distance:number,level:number,compact:boolean){
  const outer=new T.Mesh(new T.PlaneGeometry(410,410),standard('#65776b'));outer.rotateX(-Math.PI/2);outer.position.y=-.15;outer.receiveShadow=true;root.add(outer);
  // Merge static architecture by material. Keep the actual geometry, but avoid
  // hundreds of tiny draw calls on mobile WebGL; instance batches remain separate.
- const sets=new Map<T.Material,T.Mesh[]>();
+ const sets=new Map<string,T.Mesh[]>();
  for(const child of [...root.children])if(child instanceof T.Mesh&&!(child instanceof T.InstancedMesh)&&!Array.isArray(child.material)){
-  if(!sets.has(child.material))sets.set(child.material,[]);sets.get(child.material)!.push(child);
+  // Indexed merging retains shared vertices and the original low draw count.
+  // The dense instanced seating/crowd geometry is already sector-culled.
+  const key=child.material.uuid+'|'+!!child.geometry.index+'|'+child.receiveShadow;
+  if(!sets.has(key))sets.set(key,[]);sets.get(key)!.push(child);
  }
- for(const [mat,list] of sets){if(list.length<2)continue;const geos=list.map(m=>{m.updateMatrix();const g=m.geometry.clone();g.applyMatrix4(m.matrix);return g.index?g.toNonIndexed():g;});const merged=mergeGeometries(geos);geos.forEach(g=>g.dispose());if(!merged)continue;list.forEach(m=>{root.remove(m);m.geometry.dispose();});const mesh=new T.Mesh(merged,mat);mesh.receiveShadow=true;root.add(mesh);}
+ for(const list of sets.values()){if(list.length<2)continue;const geos=list.map(m=>{m.updateMatrix();const g=m.geometry.clone();g.applyMatrix4(m.matrix);return g;});const merged=mergeGeometries(geos);geos.forEach(g=>g.dispose());if(!merged)continue;list.forEach(m=>{root.remove(m);m.geometry.dispose();});const mesh=new T.Mesh(merged,list[0].material);mesh.receiveShadow=list[0].receiveShadow;root.add(mesh);}
+ // All architecture is fixed for the race; avoid recalculating transforms
+ // on the CPU every time a split-screen camera draws the same venue.
+ root.updateMatrixWorld(true);root.traverse(o=>{o.matrixAutoUpdate=false;o.matrixWorldAutoUpdate=false;if(o instanceof T.Mesh&&!o.geometry.boundingSphere)o.geometry.computeBoundingSphere()});
  return root;
 }
 function dispose(root:T.Group){const mats=new Set<T.Material>(),geos=new Set<any>(),tex=new Set<T.Texture>();root.traverse(o=>{if(o instanceof T.Mesh){geos.add(o.geometry);for(const m of Array.isArray(o.material)?o.material:[o.material])mats.add(m);if(o instanceof T.InstancedMesh)o.dispose();}});mats.forEach(m=>{for(const v of Object.values(m))if(v instanceof T.Texture)tex.add(v);m.dispose();});geos.forEach(g=>g.dispose());tex.forEach(t=>t.dispose());}
+// Keep exactly one prepared CPU venue for a rematch. Disposal still releases
+// context-local GPU buffers and textures; the CPU geometry can be reuploaded.
+let lastVenue:{key:string;root:T.Group}|undefined;
+function acquireVenue(distance:number,level:number,compact:boolean){const key=distance+'|'+level+'|'+compact;if(lastVenue?.key===key&&!lastVenue.root.parent)return lastVenue.root;const root=makeVenue(distance,level,compact);lastVenue={key,root};return root;}
 export function CinematicStadium({raceLength,level,compact}:{raceLength:number;level:number;compact:boolean}){
- const stadium=useMemo(()=>makeVenue(raceLength,level,compact),[raceLength,level,compact]);
+ const stadium=useMemo(()=>acquireVenue(raceLength,level,compact),[raceLength,level,compact]);
  useEffect(()=>()=>dispose(stadium),[stadium]);
- useFrame(({clock})=>{for(const o of stadium.children)if(o.name==='pennants'&&o instanceof T.InstancedMesh)o.material.userData.wind.value=clock.elapsedTime;});
+ const pennants=useMemo(()=>stadium.getObjectByName('pennants') as any,[stadium]);
+ useFrame(({clock})=>{if(pennants)pennants.material.userData.wind.value=clock.elapsedTime;});
  return <primitive object={stadium} dispose={null}/>;
 }

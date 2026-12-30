@@ -2,12 +2,14 @@ import './styles.css';
 import './controllerBridge';
 import {createRoot} from 'react-dom/client';
 import CareerApp from './career/CareerApp';
-import React,{useState} from 'react';
+import React,{useEffect,useState} from 'react';
 import TVMultiplayer from './career/TVMultiplayer';
+import {primeCinematicAssets} from './components/cinematic/materials';
 import {useTVFocus} from './TVFocus';
 
 function TVEntry(){
   useTVFocus();
+  useEffect(()=>primeCinematicAssets(),[]);
   const [multiplayer,setMultiplayer]=useState(false);
   return multiplayer?<TVMultiplayer onCareer={()=>setMultiplayer(false)}/>:<CareerApp onMultiplayer={()=>setMultiplayer(true)}/>;
 }

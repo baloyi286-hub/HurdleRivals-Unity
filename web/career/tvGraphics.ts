@@ -16,7 +16,7 @@ export function updateTVBudget(b:TVBudget,mode:GraphicsMode,count:number,w:numbe
  if(b.mode!==mode||b.count!==count||b.width!==w||b.height!==h){
   Object.assign(b,{mode,count,width:w,height:h,time:0,frames:0,slow:0,fast:0,dpr:limit,quality,dprChanged:true});return b;
  }
- b.time+=Math.min(dt,.5);b.frames++;
+ b.time+=Math.min(dt,2);b.frames++;
  if(b.time>=1.2){
   const fps=b.frames/b.time;
   // Even Cinematic has a guardrail on low-end TV GPUs. Switching modes

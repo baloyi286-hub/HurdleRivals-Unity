@@ -7,6 +7,7 @@ import {getConfig} from '../constants';
 import type {AthleteId, RunnerAnimData} from '../types';
 import type {Outfit} from '../career/progression';
 import {getRunner,useRunnerAssets} from './runnerAssets';
+import {packAthlete} from './cinematic/packedAthlete';
 import {type AthleteCharacterProps} from './AthleteCharacter';
 
 // The existing runner group continues to own the track position, facing and
@@ -84,9 +85,10 @@ function AnimatedModel({gltf, animRef, castShadow = true, paused = false, outfit
         if (object instanceof THREE.SkinnedMesh) object.frustumCulled = false;
       }
     });
+    const packed=cinematic?packAthlete(scene):undefined;
     const mixer = new THREE.AnimationMixer(scene);
     const actions = new Map(gltf.animations.map((clip) => [clip.name, mixer.clipAction(clip)]));
-    return {scene, mixer, actions, customMaterials};
+    return {scene, mixer, actions, customMaterials,packed};
   }, [gltf, castShadow, outfit, cinematic]);
   const active = useRef<{name: Clip; action: ReturnType<typeof THREE.AnimationMixer.prototype.clipAction>} | null>(null);
 
@@ -96,10 +98,12 @@ function AnimatedModel({gltf, animRef, castShadow = true, paused = false, outfit
       model.mixer.stopAllAction();
       model.mixer.uncacheRoot(model.scene);
       model.customMaterials.forEach(material=>material.dispose());
+      model.packed?.dispose();
     };
   }, [model]);
 
   useFrame((_, rawDelta) => {
+    if(paused&&active.current)return;
     const data = animRef.current;
     const dt = Math.min(rawDelta, 0.08);
     const name = selectClip(data);
