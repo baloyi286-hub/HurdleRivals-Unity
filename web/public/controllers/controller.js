@@ -1,7 +1,7 @@
 'use strict';
 // Same directional thresholds and double-tap timing as the mobile race.
 // Long press keeps the throw action available without any game buttons.
-function createPhoneGestures(emit, timers = {setTimeout,clearTimeout}) {
+function createPhoneGestures(emit, timers = {setTimeout:(fn,ms)=>setTimeout(fn,ms),clearTimeout:id=>clearTimeout(id)}) {
  const SWIPE=28, SLOP=12, DOUBLE_TAP=260, TAP_MAX=300, HOLD=450, DOUBLE_SLOP=60;
  let contact=null,pending=null;
  const flushTap=send=>{if(!pending)return;timers.clearTimeout(pending.timer);pending=null;if(send)emit('push')};

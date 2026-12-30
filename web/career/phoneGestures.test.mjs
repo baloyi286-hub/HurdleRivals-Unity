@@ -5,8 +5,8 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 let now=0,sequence=0;
 const timers=new Map();
-const setTimeout=(fn,ms)=>{const id=++sequence;timers.set(id,{fn,at:now+ms});return id};
-const clearTimeout=id=>timers.delete(id);
+function setTimeout(fn,ms){assert.equal(this,undefined);const id=++sequence;timers.set(id,{fn,at:now+ms});return id}
+function clearTimeout(id){assert.equal(this,undefined);timers.delete(id)}
 function advance(ms){const target=now+ms;while(true){const next=[...timers].sort((a,b)=>a[1].at-b[1].at)[0];if(!next||next[1].at>target)break;timers.delete(next[0]);now=next[1].at;next[1].fn()}now=target}
 class Element {
  constructor(){this.listeners={};this.hidden=false;this.value='';this.textContent='';this.classList={toggle(){},add(){},remove(){}}}
