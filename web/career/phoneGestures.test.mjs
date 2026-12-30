@@ -11,9 +11,11 @@ function advance(ms){const target=now+ms;while(true){const next=[...timers].sort
 class Element {
  constructor(){this.listeners={};this.hidden=false;this.value='';this.textContent='';this.classList={toggle(){},add(){},remove(){}}}
  addEventListener(k,fn){(this.listeners[k]??=[]).push(fn)}
- fire(k,event={}){for(const fn of this.listeners[k]??[])fn({preventDefault(){},...event})}
+ fire(k,event={}){for(const fn of this.listeners[k]??[])fn({preventDefault(){},stopPropagation(){},...event})}
  setPointerCapture(){} focus(){}
 }
+const actionButtons=['push','boost','throw'].map(action=>Object.assign(new Element(),{dataset:{action}}));
+Element.prototype.querySelectorAll=function(){return actionButtons};
 const nodes={};const document=new Element();document.getElementById=id=>nodes[id]??=new Element();document.body=new Element();document.hidden=false;
 const window=new Element();window.__HURDLE_WS_PORT__=12345;
 const messages=[];let socket;
@@ -51,6 +53,20 @@ clear();tap();state('paused');assert.equal(nodes.race.hidden,true);state('playin
 clear();touch('pointerdown');state('finished');state('playing');advance(500);assert.deepEqual(actionList(),[],'pending hold cleared on finish');
 clear();tap();document.hidden=true;document.fire('visibilitychange');document.hidden=false;document.fire('visibilitychange');advance(500);assert.deepEqual(actionList(),[]);
 clear();tap();socket.close();advance(300);assert.deepEqual(actionList(),[],'pending action not sent on disconnect');
+// Dedicated targets emit on pointerdown (including a second finger).
+state('playing'); // restore a connected fake socket after the disconnect check
+advance(1000);socket.onopen();socket.receive({type:'joined',slot:0,name:'Test Player',athlete:'kai'});state('playing');
+for(const button of actionButtons){
+ clear();button.fire('pointerdown',{pointerId:2,pointerType:'touch',isPrimary:false});
+ assert.deepEqual(actionList(),[button.dataset.action]);
+ button.fire('pointerup',{pointerId:2});button.fire('click',{detail:1,pointerType:'touch'});advance(500);
+ assert.deepEqual(actionList(),[button.dataset.action],'button does not also trigger tap/hold');
+}
+clear();touch('pointerdown');actionButtons[1].fire('pointerdown',{pointerId:2,pointerType:'touch',isPrimary:false});
+ touch('pointermove',100,50);touch('pointerup',100,50);
+ assert.deepEqual(actionList(),['boost','jump'],'a second finger can boost while swiping');
+clear();actionButtons[0].fire('click',{detail:0,pointerType:''});assert.deepEqual(actionList(),['push']);
+clear();state('paused');actionButtons[0].fire('pointerdown',{pointerId:1,pointerType:'touch'});assert.deepEqual(actionList(),[]);
 const html=readFileSync(new URL('../public/controllers/index.html',import.meta.url),'utf8');
-assert.ok(!html.includes('data-action='),'No action buttons in phone race screen');
-console.log('PASS: controller WebSocket join; all seven gestures; immediate first swipe; no duplicate actions; pause, disconnect, visibility and cancellation; button-free gameplay.');
+assert.deepEqual([...html.matchAll(/data-action="(push|boost|throw)"/g)].map(m=>m[1]),['push','boost','throw']);
+console.log('PASS: controller WebSocket join; all seven gestures; immediate first swipe; no duplicate actions; pause, disconnect, visibility and cancellation; three independent immediate action buttons and simultaneous gestures.');

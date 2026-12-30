@@ -1,6 +1,6 @@
 'use strict';
 // Same directional thresholds and double-tap timing as the mobile race.
-// Long press keeps the throw action available without any game buttons.
+// Optional tap, double-tap and hold gestures remain available outside the buttons.
 function createPhoneGestures(emit, timers = {setTimeout:(fn,ms)=>setTimeout(fn,ms),clearTimeout:id=>clearTimeout(id)}) {
  const SWIPE=28, SLOP=12, DOUBLE_TAP=260, TAP_MAX=300, HOLD=450, DOUBLE_SLOP=60;
  let contact=null,pending=null;
@@ -54,13 +54,14 @@ const surface=el('race'),feedback=el('gestureFeedback'),raceStatus=el('raceStatu
 const actionLabels={left:'LEFT',right:'RIGHT',jump:'JUMP',roll:'ROLL',push:'PUSH',boost:'BOOST',throw:'THROW'};
 let feedbackTimer=null, racing=false;
 const active=()=>joined&&phase==='playing'&&!document.hidden;
-const gestures=createPhoneGestures(action=>{
+function emitAction(action){
  if(!active()||!send({type:'action',action}))return;
  feedback.textContent=actionLabels[action];
  surface.classList.add('gesture-active');
  clearTimeout(feedbackTimer);feedbackTimer=setTimeout(()=>{surface.classList.remove('gesture-active');feedback.textContent='Swipe or tap'},480);
-});
-function resetGestures(){gestures.reset();clearTimeout(feedbackTimer);surface.classList.remove('gesture-active');feedback.textContent='Swipe or tap'}
+}
+const gestures=createPhoneGestures(emitAction);
+function resetGestures(){gestures.reset();for(const button of surface.querySelectorAll('button[data-action]'))button.classList.remove('pressed');clearTimeout(feedbackTimer);surface.classList.remove('gesture-active');feedback.textContent='Swipe or tap'}
 function setRacing(value){
  if(racing!==value){resetGestures();racing=value}
  surface.hidden=!value;document.body.classList.toggle('racing',value);
@@ -86,7 +87,7 @@ joinButton.addEventListener('click',start);nameInput.addEventListener('keydown',
 // One continuous touchpad. A swipe fires when it crosses the threshold,
 // rather than waiting for pointerup or a network round trip.
 surface.addEventListener('pointerdown',e=>{
- if(!active()||e.isPrimary===false||(e.pointerType==='mouse'&&e.button!==0))return;
+ if(!active()||(e.pointerType==='mouse'&&e.button!==0))return;
  e.preventDefault();
  if(gestures.start(e.pointerId,e.clientX,e.clientY,performance.now())){
   try{surface.setPointerCapture(e.pointerId)}catch{}
@@ -95,6 +96,26 @@ surface.addEventListener('pointerdown',e=>{
 surface.addEventListener('pointermove',e=>{if(active())gestures.move(e.pointerId,e.clientX,e.clientY)});
 surface.addEventListener('pointerup',e=>{if(active())gestures.end(e.pointerId,e.clientX,e.clientY,performance.now());else gestures.cancel(e.pointerId)});
 for(const event of ['pointercancel','lostpointercapture'])surface.addEventListener(event,e=>gestures.cancel(e.pointerId));
+// Separate action targets: an action press never starts a swipe/tap/hold.
+// Fire on pointerdown for both primary and secondary fingers so players
+// can swipe with one thumb and boost/push/throw with the other.
+for(const button of surface.querySelectorAll('button[data-action]')){
+ button.addEventListener('pointerdown',e=>{
+  e.stopPropagation();e.preventDefault();
+  if(!active()||(e.pointerType==='mouse'&&e.button!==0))return;
+  button.classList.add('pressed');
+  try{button.setPointerCapture(e.pointerId)}catch{}
+  emitAction(button.dataset.action);
+ });
+ for(const event of ['pointerup','pointercancel','lostpointercapture']){
+  button.addEventListener(event,e=>{e.stopPropagation();button.classList.remove('pressed')});
+ }
+ button.addEventListener('click',e=>{
+  e.stopPropagation();e.preventDefault();
+  // Keyboard/assistive clicks have detail zero and no pointer source.
+  if(e.detail===0&&!e.pointerType)emitAction(button.dataset.action);
+ });
+}
 surface.addEventListener('contextmenu',e=>e.preventDefault());
 window.addEventListener('blur',resetGestures);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)resetGestures();if(!document.hidden&&requested&&(!ws||ws.readyState===WebSocket.CLOSED))connect()});
