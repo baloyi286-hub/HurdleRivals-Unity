@@ -23,6 +23,7 @@ jobs:
           node career/duel.test.mjs
           node career/roster.test.mjs
           node career/gestures.test.mjs
+          node career/tvMenuFit.test.mjs
           npm run build
       - name: Bundle web assets inside Android TV APK
         run: |

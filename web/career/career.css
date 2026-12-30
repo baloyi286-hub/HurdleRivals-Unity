@@ -77,3 +77,65 @@
 .hr-split-views[data-view-count="2"] .hr-split-message{top:90px}
 .hr-split-views[data-view-count="2"] .hr-split-next{top:125px}
 .hr-split-views[data-view-count="2"] .hr-split-countdown{font-size:clamp(65px,10vw,110px);top:35%}
+
+/* Smaller TV header, without changing the phone controller or race HUD. */
+.hr-tv .hr-header{padding:7px 18px;gap:8px}
+.hr-tv .hr-brand{gap:8px}
+.hr-tv .hr-brand-icon{width:31px;height:31px;border-radius:7px}
+.hr-tv .hr-brand-icon svg{width:20px;height:20px}
+.hr-tv .hr-brand b{font-size:21px}
+.hr-tv .hr-brand small{display:block;font-size:8px;line-height:1.15;margin-top:2px}
+.hr-tv .hr-header .hr-multiplayer{min-height:33px;font-size:12px;padding:6px 10px}
+
+/* Render both multiplayer menus inside a measured, uniformly scaled TV surface.
+   All sizing below is in logical TV pixels, not raw 4K pixels. */
+.hr-tv-menu-fit{position:absolute;top:0;left:0;transform-origin:top left;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box}
+.hr-tv-lobby .hr-header{flex:none;padding:8px 22px;min-height:46px}
+.hr-tv-lobby .hr-main{padding:12px 22px 16px;max-width:1280px;min-height:0;overflow:auto;display:flex;flex-direction:column}
+.hr-tv-lobby .hr-panel{padding:12px;border-radius:11px}
+.hr-tv-lobby h1{font-size:24px}
+.hr-tv-lobby h2{font-size:18px}
+.hr-tv-lobby h3{font-size:15px}
+.hr-tv-lobby p{font-size:12px;line-height:1.4}
+.hr-tv-lobby .hr-primary,.hr-tv-lobby .hr-secondary{min-height:35px;font-size:13px;padding:7px 10px;border-radius:7px;flex-shrink:0}
+.hr-tv-lobby .hr-tv-pair-grid{grid-template-columns:minmax(0,1.07fr) minmax(0,1fr);gap:12px;min-height:fit-content;flex:1}
+.hr-tv-lobby .hr-tv-pair,.hr-tv-lobby .hr-tv-level{gap:8px}
+.hr-tv-lobby .hr-tv-join{display:grid;grid-template-columns:142px minmax(0,1fr);align-items:center;gap:14px}
+.hr-tv-lobby .hr-tv-pair .hr-tv-qr{width:142px;height:142px;min-height:0;border-radius:8px;background:#12202f;overflow:hidden}
+.hr-tv-lobby .hr-tv-qr img{width:142px;height:142px;max-width:none;border-radius:8px}
+.hr-tv-lobby .hr-tv-qr>div{padding:8px;line-height:1.35;text-align:center;font-size:12px;color:#bccddd;overflow-wrap:anywhere}
+.hr-tv-lobby .hr-tv-join-info{display:flex;flex-direction:column;gap:9px;min-width:0}
+.hr-tv-lobby .hr-tv-url{text-align:left;font-size:11px!important;word-break:break-all}
+.hr-tv-lobby .hr-tv-players{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+.hr-tv-lobby .hr-tv-players>div{height:38px;padding:3px 7px;gap:6px;overflow:hidden;border-radius:7px}
+.hr-tv-lobby .hr-tv-players img{width:29px;height:29px;flex:none}
+.hr-tv-lobby .hr-tv-players svg{flex:none}
+.hr-tv-lobby .hr-tv-players>div b{font-size:12px;line-height:1.25}
+.hr-tv-lobby .hr-tv-players>div span{font-size:10px;line-height:1.25;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.hr-tv-lobby .hr-tv-pair>.hr-secondary{margin-top:auto}
+.hr-tv-lobby .hr-tv-level-choice{grid-template-columns:38px minmax(0,1fr) 38px;gap:8px}
+.hr-tv-lobby .hr-tv-level-choice h1{font-size:29px}
+.hr-tv-lobby .hr-tv-level-choice button{padding:0;height:36px}
+.hr-tv-lobby .hr-race-facts{gap:6px}
+.hr-tv-lobby .hr-race-facts>div{padding:8px 3px;border-radius:8px}
+.hr-tv-lobby .hr-race-facts b{font-size:21px}
+.hr-tv-lobby .hr-race-facts span{font-size:10px}
+.hr-tv-lobby .hr-hazard{padding:4px 7px;font-size:11px}
+.hr-tv-lobby .hr-warning{padding:6px;margin:0;font-size:11px;overflow-wrap:anywhere}
+.hr-tv-lobby .hr-tv-level-actions{display:flex;flex-direction:column;gap:8px;margin-top:auto}
+.hr-tv-lobby .hr-tv-level .hr-primary{margin-top:0}
+.hr-tv-lobby .hr-tv-results-main{justify-content:center}
+.hr-tv-lobby .hr-tv-result{width:100%;max-width:880px;gap:12px;padding:14px;margin:auto;flex:none}
+.hr-tv-lobby .hr-tv-result[data-player-count="2"]{max-width:620px}
+.hr-tv-lobby .hr-tv-result-heading{display:flex;align-items:center;justify-content:center;gap:12px;margin:0;min-width:0;text-align:left}
+.hr-tv-lobby .hr-tv-result-heading>div:last-child{min-width:0}
+.hr-tv-lobby .hr-tv-result-heading h1{font-size:26px;overflow-wrap:anywhere}
+.hr-tv-lobby .hr-result-icon{width:47px;height:47px;flex:none;margin:0}
+.hr-tv-lobby .hr-duel-results{gap:8px}
+.hr-tv-lobby .hr-tv-result-player{display:flex;align-items:center;gap:8px;padding:8px;min-width:0;text-align:left;box-shadow:none}
+.hr-tv-lobby .hr-tv-result-player img{width:38px;height:38px;flex:none}
+.hr-tv-lobby .hr-tv-result-player-text{min-width:0}
+.hr-tv-lobby .hr-tv-result-player h2{font-size:13px;line-height:1.2;overflow-wrap:anywhere}
+.hr-tv-lobby .hr-tv-result-player b{font-size:12px;color:#ffcf58}
+.hr-tv-lobby .hr-tv-result-player p{font-size:11px;line-height:1.25}
+.hr-tv-lobby .hr-tv-result-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
