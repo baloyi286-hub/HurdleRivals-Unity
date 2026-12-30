@@ -1,7 +1,7 @@
 name: Android TV - Playground Three.js
 on:
   push:
-    branches: [feature/playground-android-tv, feature/tv-eight-player, feature/tv-career-results-fit, main]
+    branches: [feature/playground-android-tv, feature/tv-eight-player, feature/tv-career-results-fit, feature/tv-cinematic, main]
     paths:
       - 'web/**'
       - 'android/**'
@@ -24,6 +24,7 @@ jobs:
           node career/roster.test.mjs
           node career/gestures.test.mjs
           node career/tvMenuFit.test.mjs
+          node career/tvGraphics.test.mjs
           npm run build
       - name: Bundle web assets inside Android TV APK
         run: |

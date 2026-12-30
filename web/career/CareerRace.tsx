@@ -7,12 +7,16 @@ import {useRunnerAssets} from '../components/runnerAssets';
 import {defaultOutfit,athleteName} from './athletes';
 import {splitLayout} from '../splitLayout';
 import {createPickupVisual,updatePickupVisual} from './pickupPresentation';
-import {StadiumEnvironment} from '../components/StadiumEnvironment';
+import {CinematicStadium} from '../components/cinematic/CinematicStadium';
+import {CinematicLighting,RaceParticles} from '../components/cinematic/CinematicLighting';
+import {softContactTexture} from '../components/cinematic/materials';
+import {RoundedBoxGeometry} from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import {CinematicTVRenderer} from '../components/cinematic/CinematicTVRenderer';
+import {initialTVBudget,updateTVBudget,normalizeGraphicsMode,cycleGraphicsMode,graphicsLabel,type GraphicsMode} from './tvGraphics';
 import {createTrackSample,sampleTrack,LANE_CENTERS} from '../trackMath';
 import {createRace,currentRank,nextObstacle,playerResources,stepRace,type RaceState,type Action,type Runner,type DuelSetup} from './engine';
 import type {CareerSave,RaceResult} from './progression';
 import {createRaceGestures} from './gestures';
-import {MultiSplitScreenRenderer} from '../MultiSplitScreenRenderer';
 import {readPhoneLobby,drainPhoneActions,setTVRaceInput} from '../controllerBridge';
 
 export function repairCanvas(gl:any, wrapper:HTMLElement|null){
@@ -29,6 +33,8 @@ function RaceRunners({race,save,paused}:{race:RaceState;save:CareerSave;paused:b
  const refs=useRef<Record<number,THREE.Group|null>>({});
  const shadows=useRef<Record<number,THREE.Mesh|null>>({});
  const pose=useMemo(createTrackSample,[]);
+ const shadowTexture=useMemo(softContactTexture,[]);
+ useEffect(()=>()=>shadowTexture.dispose(),[shadowTexture]);
  const outfits=useMemo(()=>race.runners.map(r=>{
   if(r.id<race.humanCount)return save.athletes[r.athlete].outfit;
   return defaultOutfit(r.athlete);
@@ -37,13 +43,13 @@ function RaceRunners({race,save,paused}:{race:RaceState;save:CareerSave;paused:b
  useFrame(()=>{
   for(const r of race.runners){sampleTrack(r.s,r.lat,pose);const group=refs.current[r.id],shadow=shadows.current[r.id];
    if(group){group.position.set(pose.x,r.y,pose.z);group.rotation.y=pose.rotY;}
-   if(shadow){shadow.position.set(pose.x,.035,pose.z);shadow.scale.setScalar(Math.max(.6,1-r.y*.18));}
+   if(shadow){shadow.position.set(pose.x,.035,pose.z);shadow.scale.setScalar(Math.max(.64,1+r.y*.27));(shadow.material as THREE.MeshBasicMaterial).opacity=Math.max(.16,.84-r.y*.35);}
   }
  });
  return <group>{race.runners.map(r=><group key={r.id}>
-  <RiggedAthleteCharacter ref={(g:THREE.Group|null)=>{refs.current[r.id]=g;}} athlete={r.athlete} animRef={animRefs[r.id]} castShadow={false} paused={paused} outfit={outfits[r.id]} isPlayer={r.id===0}/>
+  <RiggedAthleteCharacter ref={(g:THREE.Group|null)=>{refs.current[r.id]=g;}} athlete={r.athlete} animRef={animRefs[r.id]} castShadow={race.humanCount===1&&r.id===0} cinematic paused={paused} outfit={outfits[r.id]} isPlayer={r.id===0}/>
   <mesh ref={(g:THREE.Mesh|null)=>{shadows.current[r.id]=g;}} rotation={[-Math.PI/2,0,0]}>
-   <circleGeometry args={[.48,18]}/><meshBasicMaterial color="#20252c" transparent opacity={.32} depthWrite={false}/>
+   <planeGeometry args={[1.3,1.55]}/><meshBasicMaterial map={shadowTexture} transparent opacity={.82} depthWrite={false}/>
   </mesh>
  </group>)}</group>;
 }
@@ -51,12 +57,17 @@ function RaceRunners({race,save,paused}:{race:RaceState;save:CareerSave;paused:b
 type Part={x:number;y:number;z:number;sx:number;sy:number;sz:number;ry?:number;shape:'box'|'cone'|'sphere';color:string;emissive?:boolean};
 const part=(x:number,y:number,z:number,sx:number,sy:number,sz:number,color:string,shape:Part['shape']='box',emissive=false):Part=>({x,y,z,sx,sy,sz,color,shape,emissive});
 function obstacleParts(kind:string):Part[]{
- if(kind==='hurdle')return [part(-.94,.51,0,.085,1.02,.12,'#f5f7fa'),part(.94,.51,0,.085,1.02,.12,'#f5f7fa'),part(0,1.02,0,2.07,.15,.13,'#ffffff'),...[-.77,-.25,.27,.79].map(x=>part(x,1.025,.074,.24,.15,.034,'#ef343c')),part(-.94,.055,.14,.18,.10,.48,'#213a8e'),part(.94,.055,.14,.18,.10,.48,'#213a8e')];
- if(kind==='roll')return [part(-.96,.88,0,.13,1.76,.17,'#7244c7'),part(.96,.88,0,.13,1.76,.17,'#7244c7'),part(0,1.25,0,2.13,.30,.42,'#8e50e9'),part(0,1.27,.225,1.40,.13,.025,'#ddc9ff'),part(0,1.63,0,.64,.18,.30,'#f7e293'),part(0,.05,.12,1.90,.02,.62,'#a888ff')];
- if(kind==='fire')return [part(0,.18,0,2.12,.36,.5,'#47272c'),part(0,.41,0,2.12,.20,.44,'#e64b20'),...[-.76,-.25,.27,.77].flatMap((x,i)=>[part(x,.98,0,.64,1.55+(i%2)*.22,.49,'#ef5627','cone',true),part(x,.78,.08,.37,1.08,.38,'#ffb223','cone',true)])];
- return [part(0,.07,0,2.04,.12,1.6,'#413747'),part(0,.14,0,1.65,.025,1.1,'#2a2432'),...[-.87,.87].map(x=>part(x,.16,0,.18,.04,1.5,'#e2c347')),...[-.54,0,.54].map(x=>part(x,.25,0,.26,.28,.26,'#746278','cone'))];
+ if(kind==='hurdle')return [
+  ...[-.94,.94].flatMap(x=>[part(x,.51,0,.09,1.02,.12,'#d7e2e5'),part(x,.055,.16,.21,.10,.54,'#26394a'),part(x,.16,.13,.15,.14,.23,'#647b88'),part(x,.93,0,.16,.22,.16,'#e6edef')]),
+  part(0,1.02,0,2.07,.15,.14,'#f7f0e2'),...[-.77,-.25,.27,.79].map(x=>part(x,1.025,.077,.24,.146,.025,'#ad3c33')),
+  part(0,.95,-.077,2.0,.025,.018,'#677987')];
+ if(kind==='roll')return [...[-.96,.96].flatMap(x=>[part(x,.88,0,.14,1.76,.18,'#354354'),part(x,.07,.13,.29,.14,.72,'#1e2b38'),part(x,.87,0,.18,.88,.20,'#684da2')]),part(0,1.25,0,2.13,.30,.42,'#573a91'),part(0,1.27,.225,1.40,.13,.025,'#e5d7ff'),part(0,1.63,0,.64,.18,.30,'#d8b85d'),part(0,.05,.12,1.9,.02,.62,'#8261c3')];
+ if(kind==='fire')return [part(0,.18,0,2.12,.36,.55,'#30323a'),part(0,.35,0,2.12,.12,.52,'#b26037'),...[-.78,-.26,.26,.78].flatMap((x,i)=>[part(x,.95,0,.52,1.45+(i%2)*.26,.40,'#e65722','cone',true),part(x,.77,.08,.32,1.04,.33,'#ffd36a','cone',true),part(x,.41,0,.21,.12,.21,'#1e242d')])];
+ return [part(0,.07,0,2.04,.12,1.6,'#343944'),part(0,.14,0,1.65,.025,1.1,'#252c36'),...[-.87,.87].map(x=>part(x,.16,0,.18,.04,1.5,'#e2c347')),...[-.54,0,.54].map(x=>part(x,.25,0,.26,.28,.26,'#8f9aa8','cone')),...[-.7,-.21,.28,.71].map(x=>part(x,.16,.58,.20,.035,.13,'#d1a94d'))];
 }
 function CourseObjects({race}:{race:RaceState}){
+ const contact=useMemo(()=>{const mat=new THREE.MeshBasicMaterial({map:softContactTexture(),transparent:true,depthWrite:false,opacity:.64});const geo=new THREE.PlaneGeometry(2.7,.88);geo.rotateX(-Math.PI/2);const mesh=new THREE.InstancedMesh(geo,mat,race.obstacles.length),o=new THREE.Object3D(),t=createTrackSample();race.obstacles.forEach((v,i)=>{sampleTrack(v.s,LANE_CENTERS[v.lane],t);o.position.set(t.x,.025,t.z);o.rotation.y=t.rotY;o.updateMatrix();mesh.setMatrixAt(i,o.matrix);});mesh.computeBoundingSphere();return mesh;},[race]);
+ useEffect(()=>()=>{contact.geometry.dispose();contact.material.map?.dispose();contact.material.dispose();THREE.InstancedMesh.prototype.dispose.call(contact);},[contact]);
  const batches=useMemo(()=>{
   const groups=new Map<string,{shape:Part['shape'];color:string;emissive:boolean;matrices:any[]}>();
   const root=new THREE.Object3D(),dummy=new THREE.Object3D(),pose=createTrackSample();
@@ -69,18 +80,31 @@ function CourseObjects({race}:{race:RaceState}){
    }
   }
   return Array.from(groups.values()).map(g=>{
-   const geometry=g.shape==='cone'?new THREE.ConeGeometry(.5,1,6):g.shape==='sphere'?new THREE.SphereGeometry(.5,10,8):new THREE.BoxGeometry(1,1,1);
-   const material=new THREE.MeshStandardMaterial({color:g.color,roughness:.58,emissive:g.emissive?g.color:'#000000',emissiveIntensity:g.emissive?.45:0});
-   const mesh=new THREE.InstancedMesh(geometry,material,g.matrices.length);g.matrices.forEach((m,i)=>mesh.setMatrixAt(i,m));mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();return mesh;
+   const geometry=g.shape==='cone'?(g.emissive?new THREE.LatheGeometry([new THREE.Vector2(.22,-.5),new THREE.Vector2(.43,-.32),new THREE.Vector2(.46,-.1),new THREE.Vector2(.28,.14),new THREE.Vector2(.17,.36),new THREE.Vector2(.015,.5)],8):new THREE.ConeGeometry(.5,1,6)):g.shape==='sphere'?new THREE.SphereGeometry(.5,10,8):(race.humanCount>4?new THREE.BoxGeometry(1,1,1):new RoundedBoxGeometry(1,1,1,1,.07));
+   const material=new THREE.MeshStandardMaterial({color:g.color,roughness:g.emissive?.33:.47,metalness:g.emissive?0:.16,emissive:g.emissive?g.color:'#000000',emissiveIntensity:g.emissive?1.25:0});
+   if(g.emissive&&g.shape==='cone'){
+    const flameTime={value:0};material.userData.flameTime=flameTime;
+    material.onBeforeCompile=(shader:any)=>{
+     shader.uniforms.flameTime=flameTime;shader.vertexShader='uniform float flameTime; varying float vFlameHeight;\n'+shader.vertexShader;
+     shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+       vFlameHeight=position.y+.5; float ph=flameTime*7.0+position.y*3.5;
+       transformed.x+=sin(ph)*vFlameHeight*.17; transformed.y+=sin(ph*.71)*vFlameHeight*.11;`);
+     shader.fragmentShader='varying float vFlameHeight;\n'+shader.fragmentShader;
+     shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`outgoingLight+=mix(vec3(1.0,.62,.15),vec3(.25,.035,.008),vFlameHeight)*.48;
+       #include <opaque_fragment>`);
+    };material.customProgramCacheKey=()=>'hr-fire-shader-v1';
+   }
+   const mesh=new THREE.InstancedMesh(geometry,material,g.matrices.length);g.matrices.forEach((m,i)=>mesh.setMatrixAt(i,m));mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();mesh.castShadow=race.humanCount===1&&!g.emissive;mesh.receiveShadow=true;return mesh;
   });
  },[race]);
- useEffect(()=>()=>batches.forEach(m=>{m.geometry.dispose();m.material.dispose();m.dispose?.();}),[batches]);
+ useEffect(()=>()=>batches.forEach(m=>{m.geometry.dispose();m.material.dispose();THREE.InstancedMesh.prototype.dispose.call(m);}),[batches]);
  const pickups=useRef<Record<number,THREE.Group|null>>({});
  const pickupVisuals=useMemo(()=>race.pickups.map(()=>createPickupVisual()),[race]);
  const receiverPose=useMemo(createTrackSample,[]);
  const pickupPoses=useMemo(()=>race.pickups.map(i=>{const p=createTrackSample();sampleTrack(i.s,LANE_CENTERS[i.lane],p);return p;}),[race]);
  useFrame(({clock},dt)=>{
   const t=clock.elapsedTime;
+  for(const mesh of batches)if(mesh.material.userData.flameTime)mesh.material.userData.flameTime.value=t;
   for(let n=0;n<race.pickups.length;n++){
    const item=race.pickups[n],g=pickups.current[item.id];if(!g)continue;
    const v=updatePickupVisual(pickupVisuals[n],item,dt);
@@ -97,27 +121,33 @@ function CourseObjects({race}:{race:RaceState}){
    }else{g.position.set(origin.x,bob,origin.z);g.scale.setScalar(1);g.rotation.y=t*1.8;}
   }
  });
- return <group>{batches.map((mesh,i)=><primitive key={i} object={mesh} dispose={null}/>)}{race.pickups.map((i,n)=><group key={i.id} ref={(g:THREE.Group|null)=>{pickups.current[i.id]=g;}} position={[pickupPoses[n].x,.75,pickupPoses[n].z]}>
-  {i.kind==='coin'?<mesh rotation={[Math.PI/2,0,0]}><cylinderGeometry args={[.24,.24,.11,16]}/><meshStandardMaterial color="#facc15" emissive="#a45e09" emissiveIntensity={.45} metalness={.45} roughness={.28}/></mesh>:<mesh><sphereGeometry args={[.25,12,10]}/><meshStandardMaterial color="#31ddf7" emissive="#148cae" emissiveIntensity={.5}/></mesh>}
-  <mesh rotation={[Math.PI/2,0,0]}><torusGeometry args={[.34,.027,6,16]}/><meshBasicMaterial color={i.kind==='coin'?'#fff1b7':'#b4f9ff'}/></mesh>
+ return <group><primitive object={contact} dispose={null}/>{batches.map((mesh,i)=><primitive key={i} object={mesh} dispose={null}/>)}{race.pickups.map((i,n)=><group key={i.id} ref={(g:THREE.Group|null)=>{pickups.current[i.id]=g;}} position={[pickupPoses[n].x,.75,pickupPoses[n].z]}>
+  {race.humanCount>4?<group>{i.kind==='coin'?<mesh rotation={[Math.PI/2,0,0]}><cylinderGeometry args={[.24,.24,.095,16]}/><meshStandardMaterial color="#e4ad39" metalness={.7} roughness={.28}/></mesh>:<mesh><sphereGeometry args={[.25,12,8]}/><meshStandardMaterial color="#249ab9" metalness={.35} roughness={.2} emissive="#17647b" emissiveIntensity={.46}/></mesh>}</group>:i.kind==='coin'?<group>
+   <mesh rotation={[Math.PI/2,0,0]}><cylinderGeometry args={[.24,.24,.095,24]}/><meshStandardMaterial color="#e4ad39" metalness={.82} roughness={.27} emissive="#3a2307" emissiveIntensity={.12}/></mesh>
+   {[-.053,.053].map(z=><group key={z} position={[0,0,z]}>
+   <mesh><torusGeometry args={[.205,.023,6,24]}/><meshStandardMaterial color="#ffe5a0" metalness={.72} roughness={.26}/></mesh>
+   <mesh rotation={[Math.PI/4,0,Math.PI/4]}><boxGeometry args={[.13,.13,.018]}/><meshStandardMaterial color="#ffd27a" metalness={.70} roughness={.38}/></mesh></group>)}
+  </group>:<group><mesh><sphereGeometry args={[.25,18,12]}/><meshPhysicalMaterial color="#249ab9" metalness={.35} roughness={.20} clearcoat={1} clearcoatRoughness={.2} emissive="#17647b" emissiveIntensity={.46}/></mesh>
+  {[0,Math.PI/2].map(a=><mesh key={a} rotation={[a,0,a]}><torusGeometry args={[.251,.017,6,24]}/><meshStandardMaterial color="#c2f5f8" emissive="#3bafbb" emissiveIntensity={.65} metalness={.3}/></mesh>)}</group>}
+  <mesh rotation={[Math.PI/2,0,0]}><torusGeometry args={[.33,.013,5,24]}/><meshBasicMaterial color={i.kind==='coin'?'#ffda8b':'#7fe8f9'} transparent opacity={.85}/></mesh>
  </group>)}</group>;
 }
 function Projectiles({race}:{race:RaceState}){
  const refs=useRef<(THREE.Mesh|null)[]>([]),pose=useMemo(createTrackSample,[]);
  useFrame(()=>{for(let i=0;i<refs.current.length;i++){const mesh=refs.current[i],shot=race.shots[i];if(!mesh)continue;mesh.visible=!!shot;if(!shot)continue;const r=race.runners[shot.target],t=Math.min(1,shot.age/shot.duration);sampleTrack(shot.fromS+(r.s-shot.fromS)*t,shot.fromLat+(r.lat-shot.fromLat)*t,pose);mesh.position.set(pose.x,1.15+Math.sin(Math.PI*t)*.85,pose.z);}});
- return <group>{[0,1,2,3].map(i=><mesh visible={false} key={i} ref={(m:THREE.Mesh|null)=>{refs.current[i]=m;}}><sphereGeometry args={[.20,12,10]}/><meshStandardMaterial color="#22d3ee" emissive="#1aa5bc" emissiveIntensity={.5}/></mesh>)}</group>;
+ return <group>{Array.from({length:8},(_,i)=>i).map(i=><mesh visible={false} key={i} ref={(m:THREE.Mesh|null)=>{refs.current[i]=m;}}><sphereGeometry args={[.20,12,10]}/><meshStandardMaterial color="#22d3ee" emissive="#1aa5bc" emissiveIntensity={.5}/></mesh>)}</group>;
 }
 type Hud={rank:number;progress:number;countdown:number;time:number;balls:number;coins:number;power:number;message:string;next:string;nextDistance:number;speed:number;opponents:{name:string;progress:number;id:number}[]};
 function snapshot(race:RaceState,id=0):Hud{const p=race.runners[id],n=nextObstacle(race,id),res=playerResources(race,id)!;return {rank:currentRank(race,id),progress:p.s/race.spec.distance,countdown:Math.ceil(race.countdown),time:race.time,balls:res.balls,coins:res.coins,power:res.power,message:res.calloutTime>0?res.callout:'',next:n?hazardNames[n.kind]:'',nextDistance:n?Math.round(n.s-p.s):0,speed:Math.round(p.speed*3.6),opponents:race.runners.filter(r=>r.id!==id).map(r=>({name:r.name,progress:Math.max(0,r.s/race.spec.distance),id:r.id}))};}
-function RaceWorld({race,save,paused,queue,onHud,onDone}:{race:RaceState;save:CareerSave;paused:boolean;queue:React.MutableRefObject<Action[]>;onHud:(views:Hud[])=>void;onDone:(r:RaceResult)=>void}){
- const excitement=useRef(.3),pose=useMemo(createTrackSample,[]),ahead=useMemo(createTrackSample,[]),desired=useMemo(()=>new THREE.Vector3(),[]),look=useMemo(()=>new THREE.Vector3(),[]);
+const RaceWorld=React.memo(function RaceWorld({race,save,paused,queue,onHud,onDone,graphics}:{race:RaceState;save:CareerSave;paused:boolean;queue:React.MutableRefObject<Action[]>;onHud:(views:Hud[])=>void;onDone:(r:RaceResult)=>void;graphics:GraphicsMode}){
+ const pose=useMemo(createTrackSample,[]),ahead=useMemo(createTrackSample,[]),desired=useMemo(()=>new THREE.Vector3(),[]),look=useMemo(()=>new THREE.Vector3(),[]);
  const hudAccum=useRef(0),finished=useRef(false),cameraReady=useRef<boolean[]>([]),pollAccum=useRef(.05);
  const cameras=useMemo(()=>Array.from({length:race.humanCount-1},()=>new THREE.PerspectiveCamera(race.humanCount===2?64:58,1,.1,420)),[race]);
  const rects=useMemo(()=>splitLayout(race.humanCount),[race]);
- const budget=useRef({time:0,frames:0,dpr:race.humanCount>4?.8:1});
+ const budget=useRef(initialTVBudget()),quality=useRef(0);
  const valid=(a:unknown):a is Action=>typeof a==='string'&&['left','right','jump','roll','push','throw','boost'].includes(a);
  useFrame(({camera,size,setDpr},delta)=>{
-  if(race.humanCount>1){const b=budget.current;b.time+=Math.min(delta,.5);b.frames++;if(b.time>=1){if(b.frames/b.time<28&&b.dpr>.55){b.dpr=Math.max(.55,b.dpr-.1);setDpr(b.dpr);}b.time=0;b.frames=0;}}
+  const next=updateTVBudget(budget.current,graphics,race.humanCount,size.width,size.height,delta);quality.current=next.quality;if(next.dprChanged)setDpr(next.dpr);
 
   if(!paused&&!race.done){
    let remain=Math.min(delta,.15),actions=queue.current.splice(0),others:Record<number,Action[]>={};
@@ -128,21 +158,23 @@ function RaceWorld({race,save,paused,queue,onHud,onDone}:{race:RaceState;save:Ca
   const follow=(id:number,cam:any)=>{
    if(!cam)return;
    const p=race.runners[id];sampleTrack(p.s,p.lat,pose);sampleTrack(p.s+8.5,p.lat*.65,ahead);
-   const portrait=size.height*rects[id].height>size.width*rects[id].width,dist=portrait?6.35:4.9;
-   desired.set(pose.x-pose.tx*dist,portrait?3.55+p.y*.2:2.83+p.y*.22,pose.z-pose.tz*dist);
+   const portrait=size.height*rects[id].height>size.width*rects[id].width,dist=portrait?7.45:4.9;
+   desired.set(pose.x-pose.tx*dist,portrait?3.8+p.y*.2:2.83+p.y*.22,pose.z-pose.tz*dist);
    look.set(ahead.x,1.1+p.y*.19,ahead.z);
    if(!cameraReady.current[id]){cam.position.copy(desired);cameraReady.current[id]=true;}else cam.position.lerp(desired,1-Math.exp(-Math.min(delta,.15)*9));cam.lookAt(look);
+   const fov=THREE.MathUtils.lerp(cam.fov,(portrait?62:58)+(p.boost>0?4:0),1-Math.exp(-Math.min(delta,.15)*5));if(Math.abs(cam.fov-fov)>.025){cam.fov=fov;cam.updateProjectionMatrix();}
   };
   follow(0,camera);cameras.forEach((c,i)=>follow(i+1,c));
   hudAccum.current+=delta;if(hudAccum.current>.085){hudAccum.current=0;onHud(Array.from({length:race.humanCount},(_,id)=>snapshot(race,id)));}
   if(race.done&&!finished.current){finished.current=true;onDone(race.done);}
  },-1);
  return <>
-  <StadiumEnvironment raceLength={race.spec.distance} excitementRef={excitement} paused={paused} noPhysics economicalCrowd={race.humanCount>1}/>
+  <CinematicStadium raceLength={race.spec.distance} level={race.spec.level} compact={race.humanCount>4}/>
+  <CinematicLighting race={race} quality={quality}/><RaceParticles race={race} paused={paused}/>
+  <CinematicTVRenderer race={race} cameras={cameras} quality={quality}/>
   <CourseObjects race={race}/><RaceRunners race={race} save={save} paused={paused}/><Projectiles race={race}/>
-  {race.humanCount>1&&<MultiSplitScreenRenderer cameras={cameras} count={race.humanCount}/>}
  </>;
-}
+});
 
 class RaceError extends React.Component<{children:React.ReactNode;onExit:()=>void},{failed:boolean}>{
  state={failed:false};static getDerivedStateFromError(){return {failed:true};}
@@ -159,6 +191,8 @@ export default function CareerRace(props:RaceProps){
 }
 function LoadedRace({save,level,onDone,onExit,duel,race}:RaceProps&{race:RaceState}){
  const tv=!!window.AndroidBridge;
+ const [graphics,setGraphics]=useState<GraphicsMode>(()=>{try{return normalizeGraphicsMode(localStorage.getItem('hr-tv-graphics-v1'));}catch{return 'auto';}});
+ useEffect(()=>{try{localStorage.setItem('hr-tv-graphics-v1',graphics);}catch{}},[graphics]);
  const queue=useRef<Action[]>([]),canvas=useRef<HTMLDivElement>(null);
  const [paused,setPaused]=useState(false),[huds,setHuds]=useState(()=>Array.from({length:race.humanCount},(_,i)=>snapshot(race,i))),[confirmExit,setConfirmExit]=useState(false),[connected,setConnected]=useState(true);
  const hud=huds[0],views=useMemo(()=>splitLayout(race.humanCount),[race]);
@@ -199,10 +233,8 @@ function LoadedRace({save,level,onDone,onExit,duel,race}:RaceProps&{race:RaceSta
   onLostPointerCapture={e=>gestures.cancel(e.pointerId)}
   onContextMenu={e=>{if(active&&!(e.target instanceof Element&&e.target.closest('button')))e.preventDefault();}}>
   <div className="hr-race-canvas" ref={canvas}>
-   <RaceError onExit={onExit}><Canvas dpr={tv?(race.humanCount>4?.8:1):[1,1.2]} shadows={false} camera={{fov:58,near:.1,far:420,position:[44.8,3,41]}} gl={{antialias:false,powerPreference:'default',alpha:false}} onCreated={({gl})=>{repairCanvas(gl,canvas.current);gl.toneMapping=THREE.ACESFilmicToneMapping;gl.toneMappingExposure=1.1;}}>
-    <color attach="background" args={['#8ad6ff']}/><fog attach="fog" args={['#b9e5ff',75,230]}/>
-    <ambientLight intensity={.72}/><hemisphereLight args={['#edf8ff','#9fc286',1.5]}/><directionalLight position={[40,50,20]} intensity={2}/>
-    <RaceWorld race={race} save={save} paused={paused} queue={queue} onHud={setHuds} onDone={onDone}/>
+   <RaceError onExit={onExit}><Canvas dpr={race.humanCount>4?.8:1} shadows={{type:THREE.PCFSoftShadowMap}} camera={{fov:58,near:.1,far:420,position:[44.8,3,41]}} gl={{antialias:false,powerPreference:'high-performance',alpha:false}} onCreated={({gl})=>{repairCanvas(gl,canvas.current);gl.toneMapping=THREE.ACESFilmicToneMapping;gl.toneMappingExposure=.94;gl.shadowMap.type=THREE.PCFSoftShadowMap;}}>
+    <RaceWorld race={race} save={save} paused={paused} queue={queue} onHud={setHuds} onDone={onDone} graphics={graphics}/>
    </Canvas></RaceError>
   </div>
   {!duel&&<div className="hr-race-top">
@@ -217,6 +249,6 @@ function LoadedRace({save,level,onDone,onExit,duel,race}:RaceProps&{race:RaceSta
   {!duel&&<div className="hr-power"><Zap size={14}/><div><i style={{width:hud.power+'%'}}/></div><b>{Math.floor(hud.power)}%</b></div>}
   {!tv&&<div className="hr-race-controls"><div className="hr-steer">{button('left','Left',<ArrowLeft/>)}{button('right','Right',<ArrowRight/>)}</div><div className="hr-actions">{button('throw','Throw',<Target/>,hud.balls?'hr-active':'hr-muted')}{button('push','Push',<Hand/>)}{button('boost','Boost',<Zap/>,hud.power>=35?'hr-active':'hr-muted')}{button('roll','Roll',<RotateCw/>,'hr-roll')}{button('jump','Jump',<ArrowUp/>,'hr-jump')}</div></div>}
   {tv&&!paused&&(!duel||views.length===2)&&<div className="hr-tv-controls-hint">{duel?'PHONE CONTROLLERS · BACK: PAUSE':'↑ JUMP · ↓ ROLL · ← → STEER · OK BOOST · RED PUSH · GREEN THROW · BACK PAUSE'}</div>}
-  {paused&&<div className="hr-overlay"><div className="hr-modal" role="dialog" aria-label="Race paused"><h2>{confirmExit?'Leave race?':'Race paused'}</h2><p>{confirmExit?'Progress and pickups in this race will be lost.':'Your race will continue from exactly where you stopped.'}</p>{!confirmExit&&<p className="hr-gesture-help">{duel?(connected?"All race phones connected.":"A race phone disconnected. Reconnect to resume."):tv?"D-pad to jump, roll and steer. OK boosts. Red: push. Green: throw. Back pauses.":"Swipe up to jump, down to roll, left or right to steer. Tap to push, double tap to boost. Use Throw to launch a ball."}</p>}{confirmExit?<><button className="hr-primary" onClick={onExit}>Leave race</button><button className="hr-secondary" onClick={()=>setConfirmExit(false)}>Keep playing</button></>:<><button className="hr-primary" disabled={!!duel&&!connected} onClick={()=>changePause(false)}><Play size={18}/> Resume</button><button className="hr-secondary" onClick={()=>setConfirmExit(true)}>Exit to career</button></>}</div></div>}
+  {paused&&<div className="hr-overlay"><div className="hr-modal" role="dialog" aria-label="Race paused"><h2>{confirmExit?'Leave race?':'Race paused'}</h2><p>{confirmExit?'Progress and pickups in this race will be lost.':'Your race will continue from exactly where you stopped.'}</p>{!confirmExit&&<p className="hr-gesture-help">{duel?(connected?"All race phones connected.":"A race phone disconnected. Reconnect to resume."):tv?"D-pad to jump, roll and steer. OK boosts. Red: push. Green: throw. Back pauses.":"Swipe up to jump, down to roll, left or right to steer. Tap to push, double tap to boost. Use Throw to launch a ball."}</p>}{confirmExit?<><button className="hr-primary" onClick={onExit}>Leave race</button><button className="hr-secondary" onClick={()=>setConfirmExit(false)}>Keep playing</button></>:<><button className="hr-primary" data-tv-default disabled={!!duel&&!connected} onClick={()=>changePause(false)}><Play size={18}/> Resume</button><button className="hr-secondary" aria-label="Graphics quality" onClick={()=>setGraphics(cycleGraphicsMode(graphics))}>Graphics: {graphicsLabel(graphics)}</button><button className="hr-secondary" onClick={()=>setConfirmExit(true)}>Exit to career</button></>}</div></div>}
  </div>;
 }
