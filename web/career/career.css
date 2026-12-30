@@ -139,3 +139,24 @@
 .hr-tv-lobby .hr-tv-result-player b{font-size:12px;color:#ffcf58}
 .hr-tv-lobby .hr-tv-result-player p{font-size:11px;line-height:1.25}
 .hr-tv-lobby .hr-tv-result-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+
+/* The single-player race result uses the same measured TV surface as multiplayer.
+   Include the career tabs in the height budget; leave other career screens alone. */
+.hr-tv-career-results .hr-header{flex:none;min-height:46px;padding:8px 22px}
+.hr-tv-career-results .hr-header .hr-multiplayer span{display:inline}
+.hr-tv-career-results .hr-nav{flex:none;padding:0 12px}
+.hr-tv-career-results .hr-nav button{min-height:37px;font-size:13px;gap:6px}
+.hr-tv-career-results .hr-nav button svg{width:17px;height:17px}
+.hr-tv-career-results .hr-main{display:flex;flex-direction:column;min-height:0;max-width:1280px;padding:14px 22px 18px;overflow:auto}
+.hr-tv-career-results .hr-career-result{width:100%;max-width:540px;padding:14px;flex:none;gap:10px;border-radius:12px;margin:auto}
+.hr-tv-career-results .hr-career-result h1{font-size:29px}
+.hr-tv-career-results .hr-career-result p{font-size:13px;line-height:1.35}
+.hr-tv-career-results .hr-result-icon{width:54px;height:54px;flex:none;margin:0 auto}
+.hr-tv-career-results .hr-result-icon svg{width:34px;height:34px}
+.hr-tv-career-results .hr-race-facts{gap:8px}
+.hr-tv-career-results .hr-race-facts>div{padding:8px 5px;border-radius:8px}
+.hr-tv-career-results .hr-race-facts b{font-size:22px}
+.hr-tv-career-results .hr-race-facts span{font-size:11px}
+.hr-tv-career-results .hr-unlocked{font-size:13px;line-height:1.3}
+.hr-tv-career-results .hr-primary,.hr-tv-career-results .hr-secondary{flex:none;min-height:38px;padding:7px 11px;font-size:13px;border-radius:7px}
+.hr-tv-career-results .hr-warning{margin-bottom:6px;flex:none;font-size:11px;padding:6px}

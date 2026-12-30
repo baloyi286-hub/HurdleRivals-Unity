@@ -1,10 +1,11 @@
-import React,{useEffect,useMemo,useRef,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {Canvas,useFrame} from '@react-three/fiber';
 import {ArrowLeft,ArrowRight,Check,ChevronRight,Coins,Dumbbell,Flame,Flag,Lock,Play,RotateCw,ShoppingBag,Target,Trophy,Users,Zap,UserRound,Footprints,Hand} from 'lucide-react';
 import * as THREE from 'three';
 import {RiggedAthleteCharacter} from '../components/RiggedAthleteCharacter';
 import type {AthleteId,RunnerAnimData} from '../types';
 import CareerRace,{repairCanvas} from './CareerRace';
+import TVMenuFit from './TVMenuFit';
 import {GEAR,LEVEL_COUNT,MAX_STAT,XP_PER_LEVEL,getLevel,loadCareer,storeCareer,stats,statLevel,purchase,train,recordRace,type CareerSave,type RaceResult,type Outfit,type Stat,type GearSlot} from './progression';
 import {ATHLETE_IDS,athleteName} from './athletes';
 import {useRunnerAssets,prefetchRunner} from '../components/runnerAssets';
@@ -82,8 +83,24 @@ function ShopMenu({save,update}:{save:CareerSave;update:(fn:(s:CareerSave)=>Care
  const [slot,setSlot]=useState<GearSlot>('shoes');const a=save.athletes[save.selected];
  return <div className="hr-shop"><div className="hr-section-title"><h2>Gear shop</h2><span>Equipping {athleteName(save.selected)}</span></div><div className="hr-shop-tabs"><button className={slot==='shoes'?'hr-selected':''} onClick={()=>setSlot('shoes')}><Footprints size={18}/> Running shoes</button><button className={slot==='gloves'?'hr-selected':''} onClick={()=>setSlot('gloves')}><Hand size={18}/> Strength gear</button></div><div className="hr-shop-grid">{GEAR.filter(g=>g.slot===slot).map(g=>{const owned=save.owned.includes(g.id),equipped=a.equipped[slot]===g.id;return <div className="hr-panel hr-gear-card" key={g.id}><div className="hr-gear-icon" style={{color:g.color}}>{slot==='shoes'?<Footprints size={42}/>:<Hand size={42}/>}</div><div><h3>{g.name}</h3><p>{g.description}</p><b className="hr-gear-bonus">{slot==='shoes'?'+'+g.speed+' m/s':'+'+g.strength+' strength'}</b></div><button className={equipped?'hr-secondary':'hr-primary'} disabled={equipped||(!owned&&save.coins<g.cost)} onClick={()=>update(s=>purchase(s,g.id))}>{equipped?<><Check size={15}/> Equipped</>:owned?'Equip':<><Coins size={16}/>{g.cost} · Buy</>}</button></div>;})}</div></div>;
 }
+type CareerResult={data:RaceResult;reward:number;unlocked:boolean};
+function CareerResultPanel({result,onNext,onBack}:{result:CareerResult;onNext:()=>void;onBack:()=>void}){
+ const primary=useRef<HTMLButtonElement>(null);
+ // Select the primary action on entry, even if focus was on a header tab.
+ // Do not steal focus again on a resize or save update.
+ useLayoutEffect(()=>{if(window.AndroidBridge)primary.current?.focus({preventScroll:true});},[]);
+ return <div className="hr-result hr-panel hr-career-result">
+  <div className="hr-result-icon"><Trophy size={46}/></div>
+  <h1>{result.data.rank===1?'Race won!':ordinal(result.data.rank)+' place'}</h1>
+  <p>Level {result.data.level} · {clock(result.data.time)}</p>
+  <div className="hr-race-facts"><div><b>+{result.reward}</b><span>Coins earned</span></div><div><b>{result.data.clears}</b><span>Clean clears</span></div><div><b>{result.data.rank}</b><span>Final rank</span></div></div>
+  {result.unlocked&&<div className="hr-unlocked"><Check size={17}/> Level {result.data.level+1} unlocked</div>}
+  <button className="hr-primary" data-tv-default ref={primary} onClick={onNext}>{result.unlocked?'NEXT LEVEL':'RETRY RACE'}<ChevronRight size={19}/></button>
+  <button className="hr-secondary" onClick={onBack}>Back to career</button>
+ </div>;
+}
 export default function CareerApp({onMultiplayer}:{onMultiplayer:()=>void}){
- const [save,setSave]=useState<CareerSave>(loadCareer),[tab,setTab]=useState<Tab>('race'),[selected,setSelected]=useState(()=>loadCareer().unlocked),[playing,setPlaying]=useState(false),[drill,setDrill]=useState<Stat|null>(null),[report,setReport]=useState<{stat:Stat;hits:number;xp:number}|null>(null),[result,setResult]=useState<{data:RaceResult;reward:number;unlocked:boolean}|null>(null),[storageOK,setStorageOK]=useState(true);
+ const [save,setSave]=useState<CareerSave>(loadCareer),[tab,setTab]=useState<Tab>('race'),[selected,setSelected]=useState(()=>loadCareer().unlocked),[playing,setPlaying]=useState(false),[drill,setDrill]=useState<Stat|null>(null),[report,setReport]=useState<{stat:Stat;hits:number;xp:number}|null>(null),[result,setResult]=useState<CareerResult|null>(null),[storageOK,setStorageOK]=useState(true);
  const done=useRef(false);
  useEffect(()=>{setStorageOK(storeCareer(save));},[save]);
  const update=(fn:(s:CareerSave)=>CareerSave)=>setSave(fn);
@@ -91,13 +108,14 @@ export default function CareerApp({onMultiplayer}:{onMultiplayer:()=>void}){
  const finish=(r:RaceResult)=>{if(done.current)return;done.current=true;const payout=recordRace(save,r);setSave(payout.save);setResult({data:r,reward:payout.reward,unlocked:payout.unlocked});setPlaying(false);};
  const finishTraining=(hits:number,attempts:number)=>{if(!drill)return;const next=train(save,save.selected,drill,hits,attempts);const k=drill==='speed'?'speedXp':'strengthXp';setReport({stat:drill,hits,xp:next.athletes[save.selected][k]-save.athletes[save.selected][k]});setSave(next);setDrill(null);};
  if(playing)return <CareerRace key={selected} save={save} level={selected} onDone={finish} onExit={()=>setPlaying(false)}/>;
- return <div className="hr-career">
+ const menu=<>
   <header className="hr-header"><div className="hr-brand"><div className="hr-brand-icon"><Flag size={24}/></div><div><b>HURDLE <span>RIVALS</span></b><small>CAREER</small></div></div><div className="hr-header-tools"><button className="hr-multiplayer" onClick={onMultiplayer}><Users size={16}/><span>Multiplayer</span></button><div className="hr-coin-balance" aria-label={save.coins+' coins'}><Coins size={20}/><b>{save.coins.toLocaleString()}</b></div></div></header>
   <nav className="hr-nav">{([{id:'race',label:'Race',icon:Flag},{id:'athletes',label:'Athletes',icon:UserRound},{id:'training',label:'Training',icon:Dumbbell},{id:'shop',label:'Shop',icon:ShoppingBag}] as const).map(n=><button key={n.id} aria-label={n.label} className={tab===n.id?'hr-nav-current':''} onClick={()=>{setTab(n.id);setDrill(null);setResult(null);}}><n.icon size={20}/><span>{n.label}</span></button>)}</nav>
   <main className="hr-main" key={tab}>
    {!storageOK&&<div className="hr-warning">Browser storage unavailable. Your progress may not persist.</div>}
-   {result?<div className="hr-result hr-panel"><div className="hr-result-icon"><Trophy size={46}/></div><h1>{result.data.rank===1?'Race won!':ordinal(result.data.rank)+' place'}</h1><p>Level {result.data.level} · {clock(result.data.time)}</p><div className="hr-race-facts"><div><b>+{result.reward}</b><span>Coins earned</span></div><div><b>{result.data.clears}</b><span>Clean clears</span></div><div><b>{result.data.rank}</b><span>Final rank</span></div></div>{result.unlocked&&<div className="hr-unlocked"><Check size={17}/> Level {result.data.level+1} unlocked</div>}<button className="hr-primary" onClick={()=>start(result.unlocked?result.data.level+1:result.data.level)}>{result.unlocked?'NEXT LEVEL':'RETRY RACE'}<ChevronRight size={19}/></button><button className="hr-secondary" onClick={()=>{setResult(null);setSelected(save.unlocked);}}>Back to career</button></div>:tab==='race'?<RaceMenu save={save} selected={selected} setSelected={setSelected} onStart={()=>start()}/>:tab==='athletes'?<AthletesMenu save={save} update={update}/>:tab==='training'?(drill?<TrainingDrill key={drill} save={save} stat={drill} onCancel={()=>setDrill(null)} onComplete={finishTraining}/>:<TrainingMenu save={save} onTrain={s=>{setReport(null);setDrill(s);}}/>):<ShopMenu save={save} update={update}/>}
+   {result?<CareerResultPanel result={result} onNext={()=>start(result.unlocked?result.data.level+1:result.data.level)} onBack={()=>{setResult(null);setSelected(save.unlocked);}}/>:tab==='race'?<RaceMenu save={save} selected={selected} setSelected={setSelected} onStart={()=>start()}/>:tab==='athletes'?<AthletesMenu save={save} update={update}/>:tab==='training'?(drill?<TrainingDrill key={drill} save={save} stat={drill} onCancel={()=>setDrill(null)} onComplete={finishTraining}/>:<TrainingMenu save={save} onTrain={s=>{setReport(null);setDrill(s);}}/>):<ShopMenu save={save} update={update}/>}
    {report&&tab==='training'&&!drill&&<div className="hr-overlay"><div className="hr-modal" role="dialog"><div className="hr-result-icon"><Dumbbell size={36}/></div><h2>Training complete</h2><p>{report.hits} perfect reps out of 8</p><h2 className="hr-xp-award">+{report.xp} {report.stat.toUpperCase()} XP</h2><button className="hr-primary" onClick={()=>setReport(null)}>Continue</button></div></div>}
   </main>
- </div>;
+ </>;
+ return result&&window.AndroidBridge?<TVMenuFit variant="career-results">{menu}</TVMenuFit>:<div className="hr-career">{menu}</div>;
 }

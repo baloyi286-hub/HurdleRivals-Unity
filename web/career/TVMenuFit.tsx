@@ -1,7 +1,7 @@
 import {type ReactNode,useLayoutEffect,useRef,useState} from 'react';
 import {fitTVMenu} from './tvMenuGeometry';
 
-export default function TVMenuFit({children}:{children:ReactNode}){
+export default function TVMenuFit({children,variant='lobby'}:{children:ReactNode;variant?:'lobby'|'career-results'}){
  const frame=useRef<HTMLDivElement>(null);
  const [size,setSize]=useState(()=>fitTVMenu(window.innerWidth,window.innerHeight));
  useLayoutEffect(()=>{
@@ -17,7 +17,7 @@ export default function TVMenuFit({children}:{children:ReactNode}){
   window.visualViewport?.addEventListener('resize',measure);
   return()=>{observer?.disconnect();window.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('resize',measure);};
  },[]);
- return <div className="hr-career hr-tv-lobby" ref={frame}>
+ return <div className={'hr-career hr-tv-'+variant} ref={frame}>
   <div className="hr-tv-menu-fit" style={{width:size.width,height:size.height,transform:'scale('+size.scale+')'}}>
    {children}
   </div>

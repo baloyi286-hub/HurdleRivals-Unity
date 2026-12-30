@@ -1,7 +1,7 @@
 name: Android TV - Playground Three.js
 on:
   push:
-    branches: [feature/playground-android-tv, feature/tv-eight-player, main]
+    branches: [feature/playground-android-tv, feature/tv-eight-player, feature/tv-career-results-fit, main]
     paths:
       - 'web/**'
       - 'android/**'
