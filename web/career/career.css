@@ -62,3 +62,18 @@
 .hr-tv-players{grid-template-columns:repeat(2,minmax(0,1fr))}.hr-tv-players>div{padding:6px;gap:6px}.hr-tv-players img{width:35px;height:35px;object-fit:contain}.hr-tv-players>div>div{min-width:0}.hr-tv-players>div b{font-size:12px}.hr-tv-players>div span{font-size:10px}.hr-tv-pair .hr-tv-qr{min-height:110px}
 .hr-split-views{position:absolute;inset:0;pointer-events:none;z-index:3}.hr-split-view{position:absolute;overflow:hidden;border:1px solid #dce5edb0;box-sizing:border-box;pointer-events:none}.hr-split-view .hr-split-hud{padding:5px 7px;border-left:0}.hr-split-view .hr-split-name b{font-size:clamp(10px,1.2vw,17px)}.hr-split-view .hr-split-name strong{font-size:clamp(12px,1.5vw,20px)}.hr-split-view .hr-race-meta{font-size:clamp(9px,.9vw,13px);gap:4px;white-space:nowrap}.hr-split-view .hr-progress-track{height:5px;margin-top:3px}.hr-split-view .hr-split-message,.hr-split-view .hr-split-next{top:auto;bottom:8px;font-size:clamp(9px,1vw,14px);max-width:96%;overflow:hidden;text-overflow:ellipsis}.hr-split-view .hr-split-message{bottom:30px}.hr-split-countdown{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-size:clamp(36px,6vw,78px);font-weight:950;color:#ffd34d;text-shadow:3px 3px #1a2639}.hr-split-view .hr-split-name{gap:4px}.hr-split-view .hr-split-name img{width:22px;height:22px;object-fit:contain}.hr-split-view .hr-split-name b{flex:1;min-width:0}
 .hr-duel-results{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}.hr-duel-results img{width:42px;height:42px;object-fit:contain}
+
+/* Restore the large full-height duel layout, without shrinking its HUD to the 8-player size. */
+.hr-split-views[data-view-count="2"] .hr-split-view{border:0}
+.hr-split-views[data-view-count="2"] .hr-split-view+ .hr-split-view{border-left:3px solid #fff9}
+.hr-split-views[data-view-count="2"] .hr-split-hud{padding:9px 13px}
+.hr-split-views[data-view-count="2"] .hr-split-name{gap:6px}
+.hr-split-views[data-view-count="2"] .hr-split-name b{font-size:clamp(13px,2vw,23px)}
+.hr-split-views[data-view-count="2"] .hr-split-name strong{font-size:22px}
+.hr-split-views[data-view-count="2"] .hr-split-name img{width:clamp(24px,3vw,38px);height:clamp(24px,3vw,38px)}
+.hr-split-views[data-view-count="2"] .hr-race-meta{font-size:clamp(10px,1.1vw,15px)}
+.hr-split-views[data-view-count="2"] .hr-progress-track{height:9px;margin-top:5px}
+.hr-split-views[data-view-count="2"] .hr-split-message,.hr-split-views[data-view-count="2"] .hr-split-next{bottom:auto;font-size:clamp(11px,1.3vw,17px)}
+.hr-split-views[data-view-count="2"] .hr-split-message{top:90px}
+.hr-split-views[data-view-count="2"] .hr-split-next{top:125px}
+.hr-split-views[data-view-count="2"] .hr-split-countdown{font-size:clamp(65px,10vw,110px);top:35%}
