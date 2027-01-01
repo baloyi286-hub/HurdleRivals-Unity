@@ -16,14 +16,19 @@ import './online.css';
 const SERVICE='wss://race-server-production-986d8944.up.railway.app/ws';
 const ENDPOINT=import.meta.env.VITE_MULTIPLAYER_WS||(location.hostname==='localhost'||location.hostname==='127.0.0.1'?'ws://'+location.hostname+':8080/ws':SERVICE);
 const SESSION_KEY='hurdle-rivals-online-v1';
-const CONNECT_TIMEOUT=7000,HEARTBEAT_TIMEOUT=9000;
+const CONNECT_TIMEOUT=10000,HEARTBEAT_TIMEOUT=15000;
 type RaceSocket=WebSocket|HttpRaceSocket;
-type Transport='websocket'|'https'|'direct';
+type Transport='websocket'|'same-origin-ws'|'https'|'direct';
+const HOSTED_GAME=location.hostname==='hurdlerivals.online'||location.hostname==='www.hurdlerivals.online'||/\.vercel\.app$/i.test(location.hostname);
+const SAME_ORIGIN_WS=location.origin.replace(/^http/, 'ws')+'/api/race-ws';
 const DIRECT_HTTP=ENDPOINT.replace(/^ws:/,'http:').replace(/^wss:/,'https:').replace(/\/ws$/,'/transport');
-const SAME_ORIGIN_HTTP=location.hostname==='hurdlerivals.online'||location.hostname==='www.hurdlerivals.online'||/\.vercel\.app$/i.test(location.hostname)?location.origin+'/race-api':DIRECT_HTTP;
-const FORCE_HTTPS=new URLSearchParams(location.search).get('transport')==='https';
-const transportOrder:Transport[]=SAME_ORIGIN_HTTP===DIRECT_HTTP?['websocket','https']:['websocket','https','direct'];
-const firstTransport=():Transport=>{if(FORCE_HTTPS)return 'https';try{const previous=sessionStorage.getItem('hr-race-transport');if(previous==='https'||previous==='direct'&&transportOrder.includes('direct'))return previous;}catch{}return 'websocket';};
+const SAME_ORIGIN_HTTP=HOSTED_GAME?location.origin+'/race-api':DIRECT_HTTP;
+const TRANSPORT_PARAM=new URLSearchParams(location.search).get('transport');
+const FORCE_HTTPS=TRANSPORT_PARAM==='https', FORCE_WS=TRANSPORT_PARAM==='websocket';
+const transportOrder:Transport[]=HOSTED_GAME?['same-origin-ws','websocket','https','direct']:['websocket','https'];
+const order=transportOrder.filter(t=>FORCE_HTTPS?t==='https'||t==='direct':FORCE_WS?t==='websocket'||t==='same-origin-ws':true);
+const firstTransport=():Transport=>order[0];
+const isSocket=(t:Transport)=>t==='websocket'||t==='same-origin-ws';
 
 type Profile={id:string;name:string;athlete:AthleteId;outfit:Outfit;connected:boolean;ready:boolean};
 type Room={code:string;host:string;phase:'lobby'|'loading'|'racing'|'results';level:number;nextLevel?:number;round:number;players:Profile[]};
@@ -59,16 +64,15 @@ function useOnline(){
    }
   };
   const advanceTransport=()=>{
-   const order=FORCE_HTTPS?transportOrder.filter(t=>t!=='websocket'):transportOrder;
    mode=order[(order.indexOf(mode)+1)%order.length];
   };
   const scheduleRetry=(message:string)=>{
    if(disposed)return;
-   retire();advanceTransport();setConnected(false);setConnectionMessage(mode==='websocket'?message:'Trying an HTTPS connection…');
+   const wasReady=ready;retire();if(!wasReady)advanceTransport();setConnected(false);setConnectionMessage(isSocket(mode)?message:'Reconnecting to the race server…');
    retryTimer=window.setTimeout(connect,Math.min(4000,500*2**Math.min(retries++,3)));
   };
   const markReady=()=>{
-   clearTimeout(deadline);ready=true;retries=0;setConnected(true);setConnectionMessage('');setTransport(mode);try{sessionStorage.setItem('hr-race-transport',mode);}catch{}
+   clearTimeout(deadline);ready=true;retries=0;setConnected(true);setConnectionMessage('');setTransport(mode);
   };
   const ping=(socket:RaceSocket)=>{
    if(!current(socket)||socket.readyState!==WebSocket.OPEN)return;
@@ -78,9 +82,9 @@ function useOnline(){
    if(disposed)return;
    retire();setConnected(false);
    if(!navigator.onLine)setConnectionMessage('No internet connection. Reconnecting when available…');
-   else setConnectionMessage(mode==='websocket'?(retries?'Reconnecting to the race server…':'Connecting to the race server…'):'Connecting using HTTPS…');
+   else setConnectionMessage(retries?'Reconnecting to the race server…':'Connecting to the race server…');
    let socket:RaceSocket;
-   try{socket=mode==='websocket'?new WebSocket(ENDPOINT):new HttpRaceSocket(mode==='direct'?DIRECT_HTTP:SAME_ORIGIN_HTTP);}catch{scheduleRetry('Could not connect to the race server. Retrying…');return;}
+   try{socket=isSocket(mode)?new WebSocket(mode==='same-origin-ws'?SAME_ORIGIN_WS:ENDPOINT):new HttpRaceSocket(mode==='direct'?DIRECT_HTTP:SAME_ORIGIN_HTTP);}catch{scheduleRetry('Could not connect to the race server. Retrying…');return;}
    ws=socket;wsRef.current=socket;samples=0;lastMessage=performance.now();
    deadline=window.setTimeout(()=>{
     if(current(socket)&&!ready)scheduleRetry('Connection timed out. Retrying automatically…');
@@ -250,10 +254,10 @@ export default function OnlineApp({onCareer,initialCode=''}:{onCareer:()=>void;i
  const copy=async()=>{if(!room)return;try{await navigator.clipboard.writeText(room.code);setCopied(true);setTimeout(()=>setCopied(false),2000);}catch{net.setError('Room code: '+room.code);}};
  if(room&&(room.phase==='loading'||room.phase==='racing')&&me)return <OnlineRace key={room.code+':'+room.round} room={room} id={id} save={save} network={net} onLeave={leave}/>;
  const level=getLevel(room?.level??1);
- return <div className="hr-career"><header className="hr-header"><button className="hr-text-button" onClick={leave}><ArrowLeft size={20}/> Career</button><div className="hr-brand"><div><b>HURDLE <span>RIVALS</span></b><small>ONLINE MULTIPLAYER</small></div></div><span className={'hr-connection '+(connected?'online':'')}><Wifi size={16}/>{connected?(net.transport==='websocket'?'Online':'Online · HTTPS'):'Connecting'}</span></header>
+ return <div className="hr-career"><header className="hr-header"><button className="hr-text-button" onClick={leave}><ArrowLeft size={20}/> Career</button><div className="hr-brand"><div><b>HURDLE <span>RIVALS</span></b><small>ONLINE MULTIPLAYER</small></div></div><span className={'hr-connection '+(connected?'online':'')} title={connected?(isSocket(net.transport)?'WebSocket':'HTTPS'):'Connecting'} data-transport={net.transport}><Wifi size={16}/>{connected?'Online':'Connecting'}</span></header>
  <main className="hr-main hr-online-main">
  {error&&<div role="alert" className="hr-warning">{error}</div>}
- {!connected&&<div className="hr-online-status" role="status"><span>{net.connectionMessage}</span><button type="button" className="hr-secondary hr-retry-connection" onClick={net.retry}><RefreshCw size={16}/> Retry now</button></div>}
+ {!connected&&<p className="hr-online-status" role="status">Connecting to the race server. Reconnecting automatically…</p>}
  {!room?<><section className="hr-panel hr-online-panel"><div className="hr-online-title"><Users size={30}/><div><h1>Race your friends</h1><p>2–8 players · Play together over the internet</p></div></div><label className="hr-name-label">Your name<input value={name} maxLength={20} placeholder={athleteName(athlete)} onChange={e=>setName(e.target.value)}/></label><h3>Choose athlete</h3><div className="hr-online-athletes">{ATHLETE_IDS.map(a=><button aria-label={athleteName(a)} aria-pressed={a===athlete} className={a===athlete?'selected':''} onClick={()=>setAthlete(a)} key={a}><img src={portrait(a)} alt=""/>{athleteName(a)}</button>)}</div><p>Balanced online races: everyone starts with equal speed and strength. Your career upgrades stay in single player.</p><button disabled={!connected} className="hr-primary" onClick={()=>send({type:'create',...profile})}>Create private room</button></section><section className="hr-panel hr-online-panel"><h2>Join a room</h2><label className="hr-name-label">Room code<input value={code} autoCapitalize="characters" maxLength={6} placeholder="ABC234" onChange={e=>setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,''))}/></label><button className="hr-secondary" disabled={!connected||code.length!==6} onClick={()=>send({type:'join',code,...profile})}>Join room</button></section></>:
  room.phase==='results'?<section className="hr-panel hr-online-panel"><div className="hr-online-title"><Flag size={28}/><h1>Race results</h1></div>{results.length===0?<p>Waiting for final rankings…</p>:<div className="hr-online-players">{results.map(r=><div className="hr-player" key={r.id}><b className="hr-place">#{r.rank}</b><img src={portrait(r.athlete)} alt=""/><div><b>{r.name}{r.id===id?' (you)':''}</b><small>{r.time===null?'DNF · '+r.distance+' m':r.time.toFixed(2)+' s'}</small></div></div>)}</div>}<LevelSelector label="Rematch level" level={room.nextLevel??room.level} host={host} connected={connected} onChange={level=>send({type:'level',level})}/>{host?<button className="hr-primary" disabled={!connected} onClick={()=>send({type:'rematch'})}><RefreshCw size={17}/> Rematch</button>:<p>Waiting for the host to start a rematch.</p>}<button className="hr-secondary" onClick={leave}>Back to career</button></section>:
  <><section className="hr-panel hr-online-panel"><div className="hr-online-title"><Users size={28}/><div><h2>Private room</h2><p>{room.players.length} / 8 players</p></div></div><div className="hr-code">{room.code}</div><div className="hr-online-buttons"><button className="hr-secondary" onClick={copy}><Copy size={16}/>{copied?'Copied':'Copy code'}</button><button className="hr-secondary" onClick={share}><Share2 size={16}/> Invite friends</button></div></section><section className="hr-panel hr-online-panel"><h2>Players</h2><div className="hr-online-players">{room.players.map(p=><div className="hr-player" key={p.id}><img src={portrait(p.athlete)} alt=""/><div><b>{p.name}{id===p.id?' (you)':''}</b><small>{p.id===room.host?'Host · ':''}{athleteName(p.athlete)}</small></div><span className={p.ready&&p.connected?'ready':''}>{!p.connected?'Disconnected':p.ready?<><Check size={14}/> Ready</>:'Not ready'}</span></div>)}</div></section><section className="hr-panel hr-online-panel"><h2>Race settings</h2><LevelSelector label="Track" level={room.level} host={host} connected={connected} onChange={level=>send({type:'level',level})}/><p>{level.distance} m · {level.hazards.join(' · ')}</p><button disabled={!connected} className={me?.ready?'hr-secondary':'hr-primary'} onClick={()=>send({type:'ready',ready:!me?.ready})}>{me?.ready?'Not ready':'Ready to race'}</button>{host?<button className="hr-primary" disabled={!connected||room.players.length<2||room.players.some(p=>!p.connected||!p.ready)} onClick={()=>send({type:'start'})}>Start race</button>:<p>The host starts when everyone is ready.</p>}<button className="hr-secondary" onClick={()=>net.leave()}>Leave room</button></section></>}
