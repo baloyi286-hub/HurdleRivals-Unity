@@ -1,5 +1,12 @@
 {
   "rewrites": [
-    { "source": "/race-api/:path*", "destination": "https://race-server-production-986d8944.up.railway.app/transport/:path*" }
+    {
+      "source": "/race-ws",
+      "destination": "https://race-server-production-986d8944.up.railway.app/ws"
+    },
+    {
+      "source": "/race-api/:path*",
+      "destination": "https://race-server-production-986d8944.up.railway.app/transport/:path*"
+    }
   ]
 }
