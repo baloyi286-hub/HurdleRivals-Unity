@@ -7,7 +7,7 @@ export type Action='left'|'right'|'jump'|'roll'|'push'|'throw'|'boost';
 export type RaceObstacle={id:number;s:number;lane:number;kind:ObstacleKind;body?:HurdleBody};
 export type Pickup={id:number;s:number;lane:number;kind:'coin'|'ball';taken:boolean;collector?:number;predictedCollector?:number};
 export type Runner={withdrawn?:boolean;bufferedMove?:'jump'|'roll';bufferRemaining?:number;id:number;athlete:AthleteId;name:string;s:number;lat:number;lane:number;speed:number;maxSpeed:number;strength:number;y:number;vy:number;roll:number;slow:number;fall:number;push:number;pushDir:number;cooldown:number;boost:number;finished:number;seen:Set<number>;anim:RunnerAnimData;age:number;nextDecision:number;lastS:number;impact?:Impact;impactSerial?:number;lateralVelocity?:number;landing?:number;gait?:number};
-export type Shot={id:number;target:number;fromS:number;fromLat:number;age:number;duration:number;finished:boolean};
+export type Shot={id:number;target:number;fromS:number;fromLat:number;fromY?:number;age:number;duration:number;finished:boolean};
 export type RaceResources={coins:number;balls:number;clears:number;power:number;callout:string;calloutTime:number;throwCooldown:number};
 export type OnlineRunner={athlete:AthleteId;name:string};
 export type RaceState={humans?:Record<number,RaceResources>;spec:LevelSpec;time:number;countdown:number;runners:Runner[];obstacles:RaceObstacle[];pickups:Pickup[];shots:Shot[];coins:number;balls:number;clears:number;power:number;callout:string;calloutTime:number;done:RaceResult|null;nextShot:number;random:()=>number;throwCooldown:number;};
@@ -65,20 +65,38 @@ function jumpOrRoll(s:RaceState,r:Runner,action:'jump'|'roll'){
 }
 // Impact transfers forward momentum to the ground/obstacle and lateral
 // momentum to the target. Falling and standing up are distinct phases.
-function knockDown(r:Runner,kind:ImpactKind,side:number,force:number){
+function knockDown(r:Runner,kind:ImpactKind,side:number,force:number,forward=1){
  if(r.fall>0)return;
  const down=kind==='fire'?.94:kind==='push'?.72:.76,recover=.78;
- r.impact={serial:(r.impactSerial??0)+1,kind,side,force,down,recover};
+ r.impact={serial:(r.impactSerial??0)+1,kind,side,forward,force,down,recover};
  r.impactSerial=r.impact.serial;r.fall=down+recover;
  r.slow=Math.max(r.slow,r.fall+.22);r.roll=0;r.push=0;r.boost=0;r.landing=0;
- r.lateralVelocity=side*(kind==='push'?Math.min(4.8,2.7+force*.2):.8);
- r.speed*=kind==='push'?.57:.45;
+ r.lateralVelocity=side*(kind==='push'?Math.min(4.8,2.7+force*.2):kind==='ball'?1.7:.8);
+ // Momentum goes in the direction of contact. A rear shove carries the
+ // victim forward briefly before friction stops the fallen body.
+ r.speed= r.speed*(kind==='push'?.57:.45)+(kind==='push'||kind==='ball'?force*.32*forward:0);
  // Preserve airborne height; gravity continues through the impact.
  if(r.y<.04){r.y=0;r.vy=0;}
 }
+// Front contact has priority over adjacent athletes. Do not let an input
+// reach backwards, through a runner, or across more than one lane.
+export function shoveDirection(attacker:Runner,target:Runner):number|undefined{
+ if(target.id===attacker.id||target.finished||target.withdrawn||target.fall>0||Math.abs(target.y-attacker.y)>.65)return;
+ const ds=target.s-attacker.s,dx=target.lat-attacker.lat;
+ if(ds>=.12&&ds<=1.85&&Math.abs(dx)<=.86)return 0;
+ if(ds>=-.65&&ds<=1.25&&Math.abs(dx)>.50&&Math.abs(dx)<=2.65)return Math.sign(dx);
+}
+export function findShoveTarget(runners:Runner[],attacker:Runner){
+ return runners.filter(r=>shoveDirection(attacker,r)!==undefined).sort((a,b)=>{
+  const frontA=shoveDirection(attacker,a)===0,frontB=shoveDirection(attacker,b)===0;
+  return Number(frontB)-Number(frontA)||Math.hypot(a.s-attacker.s,a.lat-attacker.lat)-Math.hypot(b.s-attacker.s,b.lat-attacker.lat)||a.id-b.id;
+ })[0];
+}
+export const SHOVE_DURATION=.38;
 function attack(s:RaceState,attacker:Runner,target:Runner){
- attacker.push=.3;attacker.pushDir=target.lat>=attacker.lat?1:-1;attacker.cooldown=1.05;
- if(attacker.strength>=target.strength&&target.fall<=0){knockDown(target,'push',attacker.pushDir,Math.min(9,4+(attacker.strength-target.strength)*.6));target.slow=Math.max(target.slow,1.5+Math.min(1,(attacker.strength-target.strength)*.12));const a=human(s,attacker.id),t=human(s,target.id);if(a)tell(a,'SHOVE LANDED!');if(t)tell(t,'RIVAL SHOVED YOU!',1);}
+ const dir=shoveDirection(attacker,target);if(dir===undefined)return;
+ attacker.push=SHOVE_DURATION;attacker.pushDir=dir;attacker.cooldown=1.05;
+ if(attacker.strength>=target.strength&&target.fall<=0){knockDown(target,'push',attacker.pushDir,Math.min(9,4+(attacker.strength-target.strength)*.6),dir===0?1:.28);target.slow=Math.max(target.slow,1.5+Math.min(1,(attacker.strength-target.strength)*.12));const a=human(s,attacker.id),t=human(s,target.id);if(a)tell(a,'SHOVE LANDED!');if(t)tell(t,'RIVAL SHOVED YOU!',1);}
  else {const a=human(s,attacker.id);if(a)tell(a,target.fall>0?'RIVAL IS RECOVERING':'TOO STRONG — TRAIN STRENGTH',1.8);}
 }
 function chooseAI(s:RaceState,r:Runner){
@@ -99,7 +117,7 @@ function chooseAI(s:RaceState,r:Runner){
  if(s.time>=r.nextDecision){
   r.nextDecision=s.time+1.2+s.random()*1.5;
   if(s.spec.level>=5&&r.cooldown<=0&&s.random()<.17){
-   const p=s.runners[0];if(!p.finished&&Math.abs(r.s-p.s)<1.9&&Math.abs(r.lat-p.lat)<1.8)attack(s,r,p);
+   const p=s.runners[0];if(Math.abs(r.lat-p.lat)<1.8&&r.y<.1&&p.y<.1&&shoveDirection(r,p)!==undefined)attack(s,r,p);
   }
  }
 }
@@ -125,13 +143,13 @@ export function stepRace(s:RaceState,dt:number,actions:Action[],onlineActions?:R
   if((action==='left'||action==='right')&&p.fall<=0)p.lane=clamp(p.lane+(action==='left'?-1:1),0,3);
   else if(action==='jump'||action==='roll')jumpOrRoll(s,p,action);
   else if(action==='boost'&&p.fall<=0){if(h.power>=35&&p.boost<=0){h.power-=35;p.boost=2.0;tell(h,'BOOST!',.8);}else if(p.boost<=0)tell(h,'BUILD POWER TO BOOST',1);}
-  else if(action==='push'&&p.cooldown<=0&&p.fall<=0){
-   const target=s.runners.filter(r=>r.id!==p.id&&!r.finished&&!r.withdrawn&&Math.abs(r.s-p.s)<3&&Math.abs(r.lat-p.lat)<2.65).sort((a,b)=>Math.abs(a.s-p.s)-Math.abs(b.s-p.s))[0];
+  else if(action==='push'&&p.cooldown<=0&&p.fall<=0&&p.roll<=0&&p.y<.25){
+   const target=findShoveTarget(s.runners,p);
    if(target)attack(s,p,target);else tell(h,'GET CLOSER TO SHOVE',1);
   }else if(action==='throw'&&h.throwCooldown<=0&&p.fall<=0){
    const target=s.runners.filter(r=>r.id!==p.id&&!r.finished&&!r.withdrawn&&r.s>p.s+.3&&r.s-p.s<=30).sort((a,b)=>a.s-b.s)[0];
-   if(!h.balls)tell(h,'COLLECT A BALL FIRST',1);else if(!target)tell(h,'NO RIVAL AHEAD IN RANGE',1);
-   else {h.balls--;h.throwCooldown=.7;s.shots.push({id:++s.nextShot,target:target.id,fromS:p.s,fromLat:p.lat,age:0,duration:.33+Math.min(.35,(target.s-p.s)/80),finished:false});tell(h,'BALL AWAY!',.6);}
+   if(!h.balls)tell(h,'COLLECT A DISC FIRST',1);else if(!target)tell(h,'NO RIVAL AHEAD IN RANGE',1);
+   else {h.balls--;h.throwCooldown=.7;s.shots.push({id:++s.nextShot,target:target.id,fromS:p.s,fromLat:p.lat,fromY:p.y+1.12,age:0,duration:.29+Math.min(.62,(target.s-p.s)/48),finished:false});tell(h,'DISC AWAY!',.6);}
   }
  }
  }
@@ -171,7 +189,7 @@ export function stepRace(s:RaceState,dt:number,actions:Action[],onlineActions?:R
   }
   if(h){
    if(r.fall<=0)for(const item of s.pickups)if(!item.taken&&Math.abs(r.s-item.s)<1.25&&Math.abs(r.lat-LANE_CENTERS[item.lane])<.9&&r.y<1.1){
-    item.taken=true;item.collector=r.id;if(item.kind==='coin'){h.coins+=5;h.power=Math.min(100,h.power+4);tell(h,'+5 COINS',.6);}else{h.balls=Math.min(3,h.balls+1);tell(h,'BALL COLLECTED',.8);}
+    item.taken=true;item.collector=r.id;if(item.kind==='coin'){h.coins+=5;h.power=Math.min(100,h.power+4);tell(h,'+5 COINS',.6);}else{h.balls=Math.min(3,h.balls+1);tell(h,'DISC COLLECTED',.8);}
    }
    h.power=Math.min(100,h.power+dt*1.6);
   }
@@ -181,8 +199,19 @@ export function stepRace(s:RaceState,dt:number,actions:Action[],onlineActions?:R
   setAnim(r,state,dt,oldLat);
   if(r.s>=s.spec.distance){r.finished=s.time-dt+clamp((s.spec.distance-r.lastS)/Math.max(1,r.speed),0,dt);r.s=s.spec.distance;}
  }
- for(const shot of s.shots){if(shot.finished)continue;shot.age+=dt;if(shot.age>=shot.duration){shot.finished=true;const target=s.runners[shot.target];if(!target.finished&&!target.withdrawn){knockDown(target,'ball',0,4.5);target.slow=Math.max(target.slow,2.1);const h=human(s,target.id);if(h)tell(h,'HIT BY A BALL!',1);if(!s.humans)tell(s,'DIRECT HIT — RIVAL SLOWED!',1);}}}
+ for(const shot of s.shots){if(shot.finished)continue;shot.age+=dt;if(shot.age>=shot.duration){shot.finished=true;const target=s.runners[shot.target];if(!target.finished&&!target.withdrawn){const side=clamp((target.lat-shot.fromLat)/Math.max(1,target.s-shot.fromS),-.75,.75);knockDown(target,'ball',side,5.6,1);target.slow=Math.max(target.slow,2.1);const h=human(s,target.id);if(h)tell(h,'HIT BY A DISC!',1);if(!s.humans)tell(s,'DIRECT HIT — RIVAL SLOWED!',1);}}}
  s.shots=s.shots.filter(q=>!q.finished);
  const p=s.runners[0];if(!s.humans&&p.finished){s.done={rank:currentRank(s),time:p.finished,coins:s.coins,clears:s.clears,level:s.spec.level};p.anim.animState=s.done.rank===1?'victory':'defeat';}
+}
+// Guided aerodynamic arc to the selected rival's current torso. A shallow
+// upward launch, curved lateral approach, and falling final approach keep
+// the disc flight legible and give both phones the same impact endpoint.
+export function discFlight(shot:Shot,target:Runner,age=shot.age){
+ const t=clamp(age/Math.max(.01,shot.duration),0,1);
+ const lateral=t*t*(3-2*t),ds=target.s-shot.fromS,dx=target.lat-shot.fromLat;
+ const fromY=shot.fromY??1.12,toY=target.y+(target.fall>0?.48:1.03);
+ const y=fromY+(toY-fromY)*t+Math.sin(Math.PI*t)*(.24+Math.min(.57,Math.abs(ds)*.016));
+ const heading=Math.atan2(dx*6*t*(1-t),Math.max(.1,ds));
+ return {s:shot.fromS+ds*t,lat:shot.fromLat+dx*lateral,y,heading,bank:clamp(-heading*.7,-.42,.42),pitch:.18*(1-2*t),spin:age*29};
 }
 export function nextObstacle(s:RaceState){const p=s.runners[0];return s.obstacles.find(o=>!o.body&&o.s>=p.s&&o.lane===p.lane&&o.s-p.s<25);}

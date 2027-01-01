@@ -1,7 +1,7 @@
 // The local runner is simulated at the estimated input-arrival tick. A snapshot
 // reconciles the simulation with server truth, then replays only outstanding
 // inputs. No predicted collision, pickup or finish is submitted to the server.
-import {createOnlineRace,stepRace,type Action,type RaceResources,type Runner,type RaceState} from './engine';
+import {createOnlineRace,stepRace,SHOVE_DURATION,type Action,type RaceResources,type Runner,type RaceState} from './engine';
 
 import {copyHurdle,type HurdleBody} from './racePhysics';
 
@@ -63,8 +63,8 @@ export class OnlinePrediction{
     // Predict the local shove pose only. The server resolves its target and
     // any slowdown, and will correct the pose when the input is acknowledged.
     if(input.action==='push'){
-     if(input.pushDir!==undefined&&this.player.cooldown<=0&&this.player.fall<=0){
-      this.player.push=.3;this.player.pushDir=input.pushDir;this.player.cooldown=1.05;
+     if(input.pushDir!==undefined&&this.player.cooldown<=0&&this.player.fall<=0&&this.player.roll<=0&&this.player.y<.25){
+      this.player.push=SHOVE_DURATION;this.player.pushDir=input.pushDir;this.player.cooldown=1.05;
      }
     }else if(input.action!=='throw')commands.push(input.action);
    }

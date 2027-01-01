@@ -5,6 +5,7 @@ import {type GLTF} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {clone} from 'three/examples/jsm/utils/SkeletonUtils.js';
 import {getConfig} from '../constants';
 import {ImpactRagdoll} from './ImpactRagdoll';
+import {TwoHandShove} from './TwoHandShove';
 import type {AthleteId, RunnerAnimData} from '../types';
 import type {Outfit} from '../career/progression';
 import {getRunner,useRunnerAssets} from './runnerAssets';
@@ -24,7 +25,7 @@ function selectClip(data: RunnerAnimData): Clip {
     case 'hurdle': return 'Jump';
     case 'land': return 'Land';
     case 'roll': return 'Roll';
-    case 'push': return data.pushDir >= 0 ? 'PushRight' : 'PushLeft';
+    case 'push': return 'Run'; // two-arm IK over the running stride
     case 'pushed':
     case 'stumble': return 'Stumble';
     case 'fall': return 'Fall';
@@ -110,6 +111,7 @@ function AnimatedModel({gltf, animRef, castShadow = true, paused = false, outfit
     scene.updateWorldMatrix(true,true);
     const ragdoll=new ImpactRagdoll(scene);
     const root=ragdoll.bones.get('Root');
+    const shove=new TwoHandShove(scene,ragdoll.bones);
     // Sample the actual bind-pose shoe sole in foot coordinates, so floor
     // support follows the rig's rotating ankles rather than a fixed capsule.
     const soles:{bone:THREE.Object3D;point:THREE.Vector3}[]=[];
@@ -117,7 +119,7 @@ function AnimatedModel({gltf, animRef, castShadow = true, paused = false, outfit
       const foot=ragdoll.bones.get('Foot'+side);
       if(foot)for(const z of [-.063,.164])soles.push({bone:foot,point:foot.worldToLocal(scene.localToWorld(new THREE.Vector3(x,.025,z)))});
     }
-    return {scene, mixer, actions, customMaterials, ragdoll,root,soles,soleTemp:new THREE.Vector3()};
+    return {scene, mixer, actions, customMaterials, ragdoll,shove,root,soles,soleTemp:new THREE.Vector3()};
   }, [gltf, castShadow, outfit, cinematic]);
   const stride=useRef(0);
   const active = useRef<{name: Clip; action: ReturnType<typeof THREE.AnimationMixer.prototype.clipAction>} | null>(null);
@@ -184,6 +186,7 @@ function AnimatedModel({gltf, animRef, castShadow = true, paused = false, outfit
 
     if (!paused) model.mixer.update(dt);
     else model.mixer.update(0);
+    if(data.animState==='push')model.shove.apply(data.pushDir,data.stateTime);
     if(data.impact&&name==='Fall'&&model.ragdoll.active){
       if(!paused)model.ragdoll.advance(Math.min(data.impact.down,data.stateTime+.008),-data.y/1.1);
       model.ragdoll.apply();

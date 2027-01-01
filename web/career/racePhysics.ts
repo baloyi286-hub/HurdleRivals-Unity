@@ -2,7 +2,7 @@
 // authoritative race server. Only struck hurdles get a dynamic body.
 // s = direction of travel; x = across track; y = height of centre of mass.
 export type ImpactKind='hurdle'|'roll'|'fire'|'push'|'ball';
-export type Impact={serial:number;kind:ImpactKind;side:number;force:number;down:number;recover:number};
+export type Impact={serial:number;kind:ImpactKind;side:number;forward?:number;force:number;down:number;recover:number};
 export type HurdleBody={s:number;x:number;y:number;pitch:number;yaw:number;vs:number;vx:number;vy:number;omega:number;spin:number;sleep:boolean;age:number};
 export const HURDLE_COM=.565;
 export const newHurdleBody=(speed:number,offset:number):HurdleBody=>({s:0,x:0,y:HURDLE_COM,pitch:0,yaw:0,vs:Math.min(3.8,Math.max(1.1,speed*.22)),vx:offset*.6,vy:.15,omega:Math.min(10,3+speed*.31),spin:offset*2.3,sleep:false,age:0});

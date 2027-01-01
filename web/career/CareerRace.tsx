@@ -1,7 +1,7 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {Canvas,useFrame} from '@react-three/fiber';
 import * as THREE from 'three';
-import {ArrowLeft,ArrowRight,ArrowUp,Pause,Play,Zap,Coins,Target,RotateCw,Hand,Flag,ChevronDown} from 'lucide-react';
+import {ArrowLeft,ArrowRight,ArrowUp,Pause,Play,Zap,Coins,Disc3,RotateCw,Hand,Flag,ChevronDown} from 'lucide-react';
 import {RiggedAthleteCharacter} from '../components/RiggedAthleteCharacter';
 import {useRunnerAssets} from '../components/runnerAssets';
 import {defaultOutfit,type Outfit} from './athletes';
@@ -9,8 +9,9 @@ import {CinematicStadium} from '../components/cinematic/CinematicStadium';
 import {CinematicLighting,CinematicPost,RaceParticles} from '../components/cinematic/CinematicLighting';
 import {softContactTexture} from '../components/cinematic/materials';
 import {RoundedBoxGeometry} from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import {mergeGeometries} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {createTrackSample,sampleTrack,LANE_CENTERS} from '../trackMath';
-import {createRace,currentRank,nextObstacle,stepRace,type RaceState,type Action,type Runner} from './engine';
+import {createRace,currentRank,nextObstacle,stepRace,discFlight,type RaceState,type Action,type Runner} from './engine';
 import type {CareerSave,RaceResult} from './progression';
 import {createRaceGestures} from './gestures';
 import {createPickupVisual,updatePickupVisual} from './pickupPresentation';
@@ -62,6 +63,32 @@ function obstacleParts(kind:string):Part[]{
  if(kind==='roll')return [...[-.96,.96].flatMap(x=>[part(x,.88,0,.14,1.76,.18,'#354354'),part(x,.07,.13,.29,.14,.72,'#1e2b38'),part(x,.87,0,.18,.88,.20,'#684da2')]),part(0,1.25,0,2.13,.30,.42,'#573a91'),part(0,1.27,.225,1.40,.13,.025,'#e5d7ff'),part(0,1.63,0,.64,.18,.30,'#d8b85d'),part(0,.05,.12,1.9,.02,.62,'#8261c3')];
  if(kind==='fire')return [part(0,.18,0,2.12,.36,.55,'#30323a'),part(0,.35,0,2.12,.12,.52,'#b26037'),...[-.78,-.26,.26,.78].flatMap((x,i)=>[part(x,.95,0,.52,1.45+(i%2)*.26,.40,'#e65722','cone',true),part(x,.77,.08,.32,1.04,.33,'#ffd36a','cone',true),part(x,.41,0,.21,.12,.21,'#1e242d')])];
  return [part(0,.07,0,2.04,.12,1.6,'#343944'),part(0,.14,0,1.65,.025,1.1,'#252c36'),...[-.87,.87].map(x=>part(x,.16,0,.18,.04,1.5,'#e2c347')),...[-.54,0,.54].map(x=>part(x,.25,0,.26,.28,.26,'#8f9aa8','cone')),...[-.7,-.21,.28,.71].map(x=>part(x,.16,.58,.20,.035,.13,'#d1a94d'))];
+}
+// Low-poly, bevel-rimmed flying disc. Contrasting asymmetric top marks
+// make rotation readable even at a distance. The same model is picked up
+// and thrown; no spherical projectile or sprite substitution.
+type DiscGeometry=NonNullable<ReturnType<typeof mergeGeometries>>;
+let discGeometry:DiscGeometry|undefined;
+const discMaterial=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.36,metalness:.16,emissive:'#074253',emissiveIntensity:.20});
+function getDiscGeometry(){
+ if(discGeometry)return discGeometry;
+ const parts:DiscGeometry[]=[];
+ const add=(source:DiscGeometry,color:string,x=0,y=0,z=0,rx=0,ry=0)=>{
+  const g=source.index?source.toNonIndexed():source.clone();source.dispose();
+  g.rotateX(rx);g.translate(x,y,z);g.rotateY(ry);
+  const c=new THREE.Color(color),colors=new Float32Array(g.attributes.position.count*3);
+  for(let i=0;i<colors.length;i+=3){colors[i]=c.r;colors[i+1]=c.g;colors[i+2]=c.b;}
+  g.setAttribute('color',new THREE.BufferAttribute(colors,3));parts.push(g);
+ };
+ add(new THREE.CylinderGeometry(.265,.28,.058,24),'#078ca7');
+ add(new THREE.TorusGeometry(.255,.027,6,24),'#b2f8ff',0,.012,0,Math.PI/2);
+ add(new THREE.CylinderGeometry(.185,.185,.015,24),'#113d54',0,.035,0);
+ [0,2.1,4.35].forEach((angle,i)=>add(new THREE.BoxGeometry(i===0?.068:.037,.008,.15),i===0?'#ffdf70':'#d7fcff',0,.047,.139,0,angle));
+ add(new THREE.CylinderGeometry(.045,.045,.008,12),'#e3fbff',0,.048,0);
+ discGeometry=mergeGeometries(parts)!;parts.forEach(g=>g.dispose());return discGeometry;
+}
+function FlyingDisc(){
+ return <mesh geometry={getDiscGeometry()} material={discMaterial} dispose={null}/>;
 }
 function CourseObjects({race}:{race:RaceState}){
  const contact=useMemo(()=>{const mat=new THREE.MeshBasicMaterial({map:softContactTexture(),transparent:true,depthWrite:false,opacity:.64});const geo=new THREE.PlaneGeometry(2.7,.88);geo.rotateX(-Math.PI/2);const mesh=new THREE.InstancedMesh(geo,mat,race.obstacles.length),o=new THREE.Object3D(),t=createTrackSample();race.obstacles.forEach((v,i)=>{sampleTrack(v.s,LANE_CENTERS[v.lane],t);o.position.set(t.x,.025,t.z);o.rotation.y=t.rotY;o.updateMatrix();mesh.setMatrixAt(i,o.matrix);});mesh.computeBoundingSphere();return mesh;},[race]);
@@ -154,15 +181,23 @@ function CourseObjects({race}:{race:RaceState}){
    {[-.053,.053].map(z=><group key={z} position={[0,0,z]}>
    <mesh><torusGeometry args={[.205,.023,6,24]}/><meshStandardMaterial color="#ffe5a0" metalness={.72} roughness={.26}/></mesh>
    <mesh rotation={[Math.PI/4,0,Math.PI/4]}><boxGeometry args={[.13,.13,.018]}/><meshStandardMaterial color="#ffd27a" metalness={.70} roughness={.38}/></mesh></group>)}
-  </group>:<group><mesh><sphereGeometry args={[.25,18,12]}/><meshPhysicalMaterial color="#249ab9" metalness={.35} roughness={.20} clearcoat={1} clearcoatRoughness={.2} emissive="#17647b" emissiveIntensity={.46}/></mesh>
-  {[0,Math.PI/2].map(a=><mesh key={a} rotation={[a,0,a]}><torusGeometry args={[.251,.017,6,24]}/><meshStandardMaterial color="#c2f5f8" emissive="#3bafbb" emissiveIntensity={.65} metalness={.3}/></mesh>)}</group>}
+  </group>:<group rotation={[.35,0,.09]}><FlyingDisc/></group>}
   <mesh rotation={[Math.PI/2,0,0]}><torusGeometry args={[.33,.013,5,24]}/><meshBasicMaterial color={i.kind==='coin'?'#ffda8b':'#7fe8f9'} transparent opacity={.85}/></mesh>
  </group>)}</group>;
 }
 function Projectiles({race}:{race:RaceState}){
- const refs=useRef<(THREE.Mesh|null)[]>([]),pose=useMemo(createTrackSample,[]);
- useFrame(()=>{for(let i=0;i<refs.current.length;i++){const mesh=refs.current[i],shot=race.shots[i];if(!mesh)continue;mesh.visible=!!shot;if(!shot)continue;const r=race.runners[shot.target],t=Math.min(1,shot.age/shot.duration);sampleTrack(shot.fromS+(r.s-shot.fromS)*t,shot.fromLat+(r.lat-shot.fromLat)*t,pose);mesh.position.set(pose.x,1.15+Math.sin(Math.PI*t)*.85,pose.z);}});
- return <group>{Array.from({length:8},(_,i)=>i).map(i=><mesh visible={false} key={i} ref={(m:THREE.Mesh|null)=>{refs.current[i]=m;}}><sphereGeometry args={[.20,12,10]}/><meshStandardMaterial color="#22d3ee" emissive="#1aa5bc" emissiveIntensity={.5}/></mesh>)}</group>;
+ const refs=useRef<(THREE.Group|null)[]>([]),spins=useRef<(THREE.Group|null)[]>([]),pose=useMemo(createTrackSample,[]);
+ useFrame(()=>{for(let i=0;i<refs.current.length;i++){
+  const g=refs.current[i],shot=race.shots[i],spin=spins.current[i];if(!g)continue;
+  g.visible=!!shot;if(!shot)continue;
+  const r=race.runners[shot.target];if(!r){g.visible=false;continue;}
+  const f=discFlight(shot,r);sampleTrack(f.s,f.lat,pose);
+  g.position.set(pose.x,f.y,pose.z);g.rotation.set(f.pitch,pose.rotY-f.heading,f.bank,'YXZ');
+  if(spin)spin.rotation.y=f.spin;
+ }});
+ // Throws last under one second; each player has a cooldown. Bound the pool
+ // at 16 for 8 racers (including brief overlap near the end of a flight).
+ return <group>{Array.from({length:16},(_,i)=><group visible={false} key={i} ref={(m:THREE.Group|null)=>{refs.current[i]=m;}}><group ref={(m:THREE.Group|null)=>{spins.current[i]=m;}}><FlyingDisc/></group></group>)}</group>;
 }
 type Hud={fallenHurdles:number;animation:string;height:number;lane:number;rank:number;progress:number;countdown:number;time:number;balls:number;coins:number;power:number;message:string;next:string;nextDistance:number;speed:number;opponents:{name:string;progress:number;id:number}[]};
 function snapshot(race:RaceState):Hud{const p=race.runners[0],n=nextObstacle(race);return {fallenHurdles:race.obstacles.filter(o=>!!o.body).length,animation:p.anim.animState,height:p.y,lane:p.lane,rank:currentRank(race),progress:p.s/race.spec.distance,countdown:Math.ceil(race.countdown),time:race.time,balls:race.balls,coins:race.coins,power:race.power,message:race.calloutTime>0?race.callout:'',next:n?hazardNames[n.kind]:'',nextDistance:n?Math.round(n.s-p.s):0,speed:Math.round(p.speed*3.6),opponents:race.runners.slice(1).map(r=>({name:r.name,progress:Math.max(0,r.s/race.spec.distance),id:r.id}))};}
@@ -270,7 +305,7 @@ export function LoadedCareerRace({save,level,onDone,onExit,race,online}:RaceProp
   <div className="hr-race-top">
     <div className="hr-rank"><b>{hud.rank}<small>/{race.runners.length}</small></b><span>POSITION</span></div>
     <div className="hr-race-progress"><div className="hr-race-meta"><b>LEVEL {level}</b><span>{Math.round(hud.progress*race.spec.distance)} / {race.spec.distance} m</span></div><div className="hr-progress-track"><i style={{width:(hud.progress*100)+'%'}}/>{hud.opponents.map(o=><span title={o.name} key={o.id} style={{left:(o.progress*100)+'%',background:rivalColors[o.id-1]}}/>)}<em style={{left:(Math.max(0,hud.progress)*100)+'%'}}/></div></div>
-    <div className="hr-race-currency"><Coins size={18}/>{hud.coins}<Target size={18}/>{hud.balls}</div><button className="hr-icon-button" aria-label={online?"Race menu":"Pause race"} onClick={()=>setPaused(true)}><Pause size={20}/></button>
+    <div className="hr-race-currency"><Coins size={18}/>{hud.coins}<Disc3 size={18}/>{hud.balls}</div><button className="hr-icon-button" aria-label={online?"Race menu":"Pause race"} onClick={()=>setPaused(true)}><Pause size={20}/></button>
   </div>
   {hud.countdown>0&&!online?.loading&&<div className="hr-countdown">{hud.countdown}</div>}
   {online?.loading&&<div className="hr-overlay"><div className="hr-modal" role="dialog" aria-label="Preparing race"><h2>Preparing the race</h2><p>Waiting for every phone's 3D scene to be ready.</p><div className="hr-model-spinner" style={{alignSelf:'center'}}/>{online.cancel&&<button className="hr-secondary" onClick={online.cancel}>Cancel start</button>}<button className="hr-secondary" onClick={onExit}>Leave room</button></div></div>}
@@ -279,7 +314,7 @@ export function LoadedCareerRace({save,level,onDone,onExit,race,online}:RaceProp
   {hud.message&&hud.countdown===0&&<div className="hr-callout">{hud.message}</div>}
   {hud.next&&hud.countdown===0&&<div className="hr-next-hazard">{hud.next} <b>{hud.nextDistance} m</b></div>}
   <div className="hr-power"><Zap size={14}/><div><i style={{width:hud.power+'%'}}/></div><b>{Math.floor(hud.power)}%</b></div>
-  <div className="hr-race-controls"><div className="hr-steer">{button('left','Left',<ArrowLeft/>)}{button('right','Right',<ArrowRight/>)}</div><div className="hr-actions">{button('throw','Throw',<Target/>,hud.balls?'hr-active':'hr-muted')}{button('push','Push',<Hand/>)}{button('boost','Boost',<Zap/>,hud.power>=35?'hr-active':'hr-muted')}{button('roll','Roll',<RotateCw/>,'hr-roll')}{button('jump','Jump',<ArrowUp/>,'hr-jump')}</div></div>
-  {paused&&<div className="hr-overlay"><div className="hr-modal" role="dialog" aria-label="Race paused"><h2>{confirmExit?'Leave race?':online?'Race menu':'Race paused'}</h2><p>{confirmExit?'You will leave this race.':online?'Online races cannot be paused. Your runner continues while this menu is open.':'Your race will continue from exactly where you stopped.'}</p>{!confirmExit&&<p className="hr-gesture-help">Swipe up to jump, down to roll, left or right to steer. Tap to push, double tap to boost. Use Throw to launch a ball.</p>}{!confirmExit&&<label className="hr-graphics-setting">Graphics quality<select aria-label="Graphics quality" value={graphics} onChange={e=>setGraphics(e.target.value as GraphicsMode)}><option value="auto">Auto (recommended)</option><option value="cinematic">Cinematic</option><option value="performance">Performance</option></select></label>}{confirmExit?<><button className="hr-primary" onClick={onExit}>Leave race</button><button className="hr-secondary" onClick={()=>setConfirmExit(false)}>Keep playing</button></>:<><button className="hr-primary" onClick={()=>setPaused(false)}><Play size={18}/> Resume</button><button className="hr-secondary" onClick={()=>setConfirmExit(true)}>Exit to career</button></>}</div></div>}
+  <div className="hr-race-controls"><div className="hr-steer">{button('left','Left',<ArrowLeft/>)}{button('right','Right',<ArrowRight/>)}</div><div className="hr-actions">{button('throw','Throw',<Disc3/>,hud.balls?'hr-active':'hr-muted')}{button('push','Push',<Hand/>)}{button('boost','Boost',<Zap/>,hud.power>=35?'hr-active':'hr-muted')}{button('roll','Roll',<RotateCw/>,'hr-roll')}{button('jump','Jump',<ArrowUp/>,'hr-jump')}</div></div>
+  {paused&&<div className="hr-overlay"><div className="hr-modal" role="dialog" aria-label="Race paused"><h2>{confirmExit?'Leave race?':online?'Race menu':'Race paused'}</h2><p>{confirmExit?'You will leave this race.':online?'Online races cannot be paused. Your runner continues while this menu is open.':'Your race will continue from exactly where you stopped.'}</p>{!confirmExit&&<p className="hr-gesture-help">Swipe up to jump, down to roll, left or right to steer. Tap to push, double tap to boost. Use Throw to launch a spinning disc.</p>}{!confirmExit&&<label className="hr-graphics-setting">Graphics quality<select aria-label="Graphics quality" value={graphics} onChange={e=>setGraphics(e.target.value as GraphicsMode)}><option value="auto">Auto (recommended)</option><option value="cinematic">Cinematic</option><option value="performance">Performance</option></select></label>}{confirmExit?<><button className="hr-primary" onClick={onExit}>Leave race</button><button className="hr-secondary" onClick={()=>setConfirmExit(false)}>Keep playing</button></>:<><button className="hr-primary" onClick={()=>setPaused(false)}><Play size={18}/> Resume</button><button className="hr-secondary" onClick={()=>setConfirmExit(true)}>Exit to career</button></>}</div></div>}
  </div>;
 }

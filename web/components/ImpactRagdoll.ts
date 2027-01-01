@@ -38,7 +38,7 @@ export class ImpactRagdoll {
    const upper=name==='Head'||name==='Spine'||name.startsWith('Upper')||name.startsWith('Fore')||name.startsWith('Hand');
    const force=Math.min(2.5,.65+impact.force*.19);
    const lateral=-impact.side*force*(upper?1.25:.30);
-   const forward=(impact.kind==='push'?.70:force)*(upper?1.28:name.startsWith('Foot')?-.30:.28);
+   const forward=(impact.kind==='push'?force*(impact.forward??.42):force*(impact.forward??1))*(upper?1.28:name.startsWith('Foot')?-.30:.28);
    const last=p.clone().addScaledVector(new T.Vector3(lateral,upper?-.40:-.15,forward),-1/120);
    this.points.set(name,{p,last,radius,inverseMass});
   }

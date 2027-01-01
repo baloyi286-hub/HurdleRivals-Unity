@@ -3,7 +3,7 @@ import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowLeft,Copy,Flag,Users,Wifi,Share2,Check,RefreshCw} from 'lucide-react';
 import {ATHLETE_IDS,athleteName,defaultOutfit,type Outfit} from './athletes';
 import {loadCareer,getLevel,LEVEL_COUNT,type CareerSave} from './progression';
-import {createOnlineRace,type Action,type RaceResources,type Shot} from './engine';
+import {createOnlineRace,findShoveTarget,shoveDirection,type Action,type RaceResources,type Shot} from './engine';
 import {copyHurdle,stepHurdle,type HurdleBody} from './racePhysics';
 import {OnlinePrediction,type WireRunner} from './onlinePrediction';
 import type {AthleteId} from '../types';
@@ -119,7 +119,7 @@ function OnlineRace({room,id,save,network,onLeave}:{room:Room;id:string;save:Car
    if(n===0&&hasPrediction){
     const predicted=predictor.player;
     correction.current*=Math.exp(-Math.min(dt,.1)*18);
-    r.s=Math.min(race.spec.distance,predicted.s+correction.current);
+    r.s=Math.min(race.spec.distance,predicted.s+correction.current);r.fall=predicted.fall;
     r.lat=predicted.lat;r.y=predicted.y;r.lane=predicted.lane;r.speed=predicted.speed;
     r.finished=from.finished;r.withdrawn=from.withdrawn;
     Object.assign(r.anim,predicted.anim);r.anim.y=r.y;
@@ -132,7 +132,7 @@ function OnlineRace({room,id,save,network,onLeave}:{room:Room;id:string;save:Car
     const y=from.y>0?Math.max(0,from.y+from.anim.vy*lead-13*lead*lead):from.y;
     const snap=t.countdown>0||Math.abs(r.s-s)>6||t.tick===0||!!from.finished;
     r.s=snap?s:r.s+(s-r.s)*factor;r.lat=snap?from.lat:r.lat+(from.lat-r.lat)*factor;r.y=snap?y:r.y+(y-r.y)*factor;
-    r.lane=from.lane;r.finished=from.finished;r.speed=from.speed;r.withdrawn=from.withdrawn;
+    r.lane=from.lane;r.fall=from.fall??0;r.finished=from.finished;r.speed=from.speed;r.withdrawn=from.withdrawn;
     Object.assign(r.anim,from.anim);r.anim.y=r.y;r.anim.stateTime=from.anim.stateTime+Math.min(.1,age);
    }
   }
@@ -146,6 +146,7 @@ function OnlineRace({room,id,save,network,onLeave}:{room:Room;id:string;save:Car
    if(auth){if(!o.body)o.body=copyHurdle(auth);if(o.body&&!o.body.sleep)stepHurdle(o.body,Math.min(dt,.1));}
    else o.body=hasPrediction?copyHurdle(predicted):undefined;
   }
+  for(const shot of race.shots){const wire=t.shots.find(q=>q.id===shot.id);if(wire)shot.age=Math.min(shot.duration,wire.age+Math.min(.18,age));}
   const local=race.runners[0];
   for(let i=0;i<race.pickups.length;i++){
    const p=race.pickups[i],predicted=predictor.sim.pickups[i];
@@ -158,8 +159,8 @@ function OnlineRace({room,id,save,network,onLeave}:{room:Room;id:string;save:Car
   const incoming=target.current;
   if(!incoming?.acks){network.send({type:'action',action:a,round:room.round});return;}
   const p=predictor.player;
-  const near=a==='push'?race.runners.slice(1).filter(r=>!r.finished&&!r.withdrawn&&Math.abs(r.s-p.s)<3&&Math.abs(r.lat-p.lat)<2.65).sort((x,y)=>Math.abs(x.s-p.s)-Math.abs(y.s-p.s))[0]:undefined;
-  predictor.input(a,performance.now(),seq=>network.send({type:'action',action:a,round:room.round,seq}),near?(near.lat>=p.lat?1:-1):undefined);
+  const near=a==='push'?findShoveTarget(race.runners,p):undefined;
+  predictor.input(a,performance.now(),seq=>network.send({type:'action',action:a,round:room.round,seq}),near?shoveDirection(p,near):undefined);
  };
  if(!assets.ready)return <div className="hr-career"><main className="hr-main hr-online-main"><section className="hr-panel hr-online-panel"><div className="hr-preload-portraits">{ids.map((a,i)=><img key={i} alt="" src={portrait(a)}/>)}</div><h2>{assets.failed?'Unable to load athletes':!assets.ready?'Preparing your athletes':'Waiting for everyone'}</h2><p>{assets.readyCount} / {ids.length} athletes ready. The race starts when all phones are ready.</p><div className="hr-progress-track"><i style={{width:100*assets.readyCount/ids.length+'%'}}/></div>{assets.failed&&<button className="hr-primary" onClick={assets.retry}>Retry loading</button>}{room.host===id&&phase==='loading'&&<button className="hr-secondary" onClick={()=>network.send({type:'cancel'})}>Cancel start</button>}<button className="hr-secondary" onClick={onLeave}>Leave room</button></section></main></div>;
  return <LoadedCareerRace race={race} save={save} level={room.level} onDone={()=>{}} onExit={onLeave} online={{frame,action,connected:network.connected,outfits,loading:phase==='loading',onRenderReady,cancel:room.host===id?()=>network.send({type:'cancel'}):undefined}}/>;

@@ -35,6 +35,15 @@ try{
  all.slice(0,7).forEach(c=>c.send({type:'loaded',round:1}));await wait(350);
  all[7].send({type:'loaded',round:1});
  await host.next(m=>m.type==='state'&&m.phase==='racing'&&m.countdown===0,6000);
+ // Player 5 starts directly behind player 1 in the same lane. A single
+ // shove must hit the runner ahead, not the closer sideways runner.
+ all[4].send({type:'action',round:1,action:'push',seq:1});
+ const rearHit=await host.next(m=>m.type==='state'&&m.acks[4]===1&&m.runners[0].impact?.kind==='push',5000);
+ assert.equal(rearHit.runners[4].anim.pushDir,0);
+ assert.equal(rearHit.runners[0].impact.side,0);assert.equal(rearHit.runners[0].impact.forward,1);
+ assert.equal(rearHit.runners[0].anim.animState,'fall');
+ const sharedHit=await all[7].next(m=>m.type==='state'&&m.tick===rearHit.tick,5000);
+ assert.deepEqual(sharedHit.runners[0].impact,rearHit.runners[0].impact);
  // Player 2 can steer only their own runner, not spoof another player's identity.
  all[1].send({type:'action',round:1,action:'right',seq:1,id:tickets[0].id});
  const steer=await host.next(m=>m.type==='state'&&m.runners[1].lane===3&&m.acks[1]===1);
@@ -82,5 +91,5 @@ try{
  host.send({type:'start'});
  const nextRace=await host.next(m=>m.type==='room'&&m.room.phase==='loading'&&m.room.round===2);assert.equal(nextRace.room.level,7);
  const nextState=await host.next(m=>m.type==='state'&&m.round===2&&m.phase==='loading');assert.equal(nextState.pickups.length,0);assert.deepEqual(nextState.collectedBy,{});assert.equal(nextState.countdown,3);
- console.log('PASS: 8 live sockets, ninth rejected, shared level, load barrier, authoritative isolated action, reconnect, shared rankings, input acknowledgements, duplicate rejection, ping, pickup ownership, host-selected rematch level and fresh round.');
+ console.log('PASS: 8 live sockets, ninth rejected, shared level, load barrier, front shove and shared forward impact, authoritative isolated action, reconnect, shared rankings, input acknowledgements, duplicate rejection, ping, pickup ownership, host-selected rematch level and fresh round.');
 }finally{for(const c of clients)c.ws.terminate();server.kill();}
