@@ -6,6 +6,7 @@ import {loadCareer,getLevel,LEVEL_COUNT,type CareerSave} from './progression';
 import {createOnlineRace,findShoveTarget,shoveDirection,type Action,type RaceResources,type Shot} from './engine';
 import {copyHurdle,stepHurdle,type HurdleBody} from './racePhysics';
 import {OnlinePrediction,type WireRunner} from './onlinePrediction';
+import {HttpRaceSocket} from './httpRaceSocket';
 import type {AthleteId} from '../types';
 import {useRunnerAssets} from '../components/runnerAssets';
 import {LoadedCareerRace} from './CareerRace';
@@ -16,6 +17,14 @@ const SERVICE='wss://race-server-production-986d8944.up.railway.app/ws';
 const ENDPOINT=import.meta.env.VITE_MULTIPLAYER_WS||(location.hostname==='localhost'||location.hostname==='127.0.0.1'?'ws://'+location.hostname+':8080/ws':SERVICE);
 const SESSION_KEY='hurdle-rivals-online-v1';
 const CONNECT_TIMEOUT=7000,HEARTBEAT_TIMEOUT=9000;
+type RaceSocket=WebSocket|HttpRaceSocket;
+type Transport='websocket'|'https'|'direct';
+const DIRECT_HTTP=ENDPOINT.replace(/^ws:/,'http:').replace(/^wss:/,'https:').replace(/\/ws$/,'/transport');
+const SAME_ORIGIN_HTTP=location.hostname==='hurdlerivals.online'||location.hostname==='www.hurdlerivals.online'||/\.vercel\.app$/i.test(location.hostname)?location.origin+'/race-api':DIRECT_HTTP;
+const FORCE_HTTPS=new URLSearchParams(location.search).get('transport')==='https';
+const transportOrder:Transport[]=SAME_ORIGIN_HTTP===DIRECT_HTTP?['websocket','https']:['websocket','https','direct'];
+const firstTransport=():Transport=>{if(FORCE_HTTPS)return 'https';try{const previous=sessionStorage.getItem('hr-race-transport');if(previous==='https'||previous==='direct'&&transportOrder.includes('direct'))return previous;}catch{}return 'websocket';};
+
 type Profile={id:string;name:string;athlete:AthleteId;outfit:Outfit;connected:boolean;ready:boolean};
 type Room={code:string;host:string;phase:'lobby'|'loading'|'racing'|'results';level:number;nextLevel?:number;round:number;players:Profile[]};
 type State={type:'state';round:number;tick:number;phase:Room['phase'];time:number;countdown:number;receivedAt:number;runners:WireRunner[];acks?:number[];pickups:number[];hurdles?:Record<number,HurdleBody>;collectedBy?:Record<number,number>;shots:Shot[];resources:Record<number,RaceResources>};
@@ -29,14 +38,14 @@ function LevelSelector({label,level,host,connected,onChange}:{label:string;level
 }
 
 function useOnline(){
- const wsRef=useRef<WebSocket|null>(null),retryRef=useRef<()=>void>(()=>{}),session=useRef<Session|null>(getSession()),state=useRef<State|null>(null),rtt=useRef(100);
- const [room,setRoom]=useState<Room|null>(null),[id,setId]=useState(session.current?.id??''),[connected,setConnected]=useState(false),[error,setError]=useState(''),[connectionMessage,setConnectionMessage]=useState('Connecting to the race server…'),[results,setResults]=useState<Result[]>([]);
- const send=useCallback((m:object)=>{const ws=wsRef.current;if(ws?.readyState===WebSocket.OPEN){ws.send(JSON.stringify(m));return true;}setError('Not connected yet. Please try again.');return false;},[]);
+ const wsRef=useRef<RaceSocket|null>(null),retryRef=useRef<()=>void>(()=>{}),session=useRef<Session|null>(getSession()),state=useRef<State|null>(null),rtt=useRef(100);
+ const [room,setRoom]=useState<Room|null>(null),[id,setId]=useState(session.current?.id??''),[connected,setConnected]=useState(false),[error,setError]=useState(''),[connectionMessage,setConnectionMessage]=useState('Connecting to the race server…'),[transport,setTransport]=useState<Transport>(firstTransport),[results,setResults]=useState<Result[]>([]);
+ const send=useCallback((m:object)=>{const ws=wsRef.current;if(ws?.readyState===1){try{ws.send(JSON.stringify(m));return true;}catch{}}setError('Not connected yet. Please try again.');return false;},[]);
  const leave=useCallback(()=>{if(session.current){send({type:'leave'});session.current=null;setSession(null);}state.current=null;setRoom(null);setId('');setResults([]);setError('');},[send]);
  useEffect(()=>{
   let disposed=false,retryTimer=0,deadline=0,retries=0,pingTimer=0,lastMessage=0,samples=0;
-  let ws:WebSocket|null=null,ready=false,hello=false,resuming=false;
-  const current=(socket:WebSocket)=>!disposed&&ws===socket;
+  let ws:RaceSocket|null=null,ready=false,hello=false,resuming=false,mode=firstTransport();
+  const current=(socket:RaceSocket)=>!disposed&&ws===socket;
   const clearTimers=()=>{clearTimeout(retryTimer);clearTimeout(deadline);clearInterval(pingTimer);};
   const retire=()=>{
    clearTimers();ready=false;hello=false;resuming=false;
@@ -49,15 +58,19 @@ function useOnline(){
     try{old.close();}catch{}
    }
   };
+  const advanceTransport=()=>{
+   const order=FORCE_HTTPS?transportOrder.filter(t=>t!=='websocket'):transportOrder;
+   mode=order[(order.indexOf(mode)+1)%order.length];
+  };
   const scheduleRetry=(message:string)=>{
    if(disposed)return;
-   retire();setConnected(false);setConnectionMessage(message);
+   retire();advanceTransport();setConnected(false);setConnectionMessage(mode==='websocket'?message:'Trying an HTTPS connection…');
    retryTimer=window.setTimeout(connect,Math.min(4000,500*2**Math.min(retries++,3)));
   };
   const markReady=()=>{
-   clearTimeout(deadline);ready=true;retries=0;setConnected(true);setConnectionMessage('');
+   clearTimeout(deadline);ready=true;retries=0;setConnected(true);setConnectionMessage('');setTransport(mode);try{sessionStorage.setItem('hr-race-transport',mode);}catch{}
   };
-  const ping=(socket:WebSocket)=>{
+  const ping=(socket:RaceSocket)=>{
    if(!current(socket)||socket.readyState!==WebSocket.OPEN)return;
    try{socket.send(JSON.stringify({type:'ping',at:performance.now()}));}catch{scheduleRetry('Connection interrupted. Retrying…');}
   };
@@ -65,9 +78,9 @@ function useOnline(){
    if(disposed)return;
    retire();setConnected(false);
    if(!navigator.onLine)setConnectionMessage('No internet connection. Reconnecting when available…');
-   else setConnectionMessage(retries?'Reconnecting to the race server…':'Connecting to the race server…');
-   let socket:WebSocket;
-   try{socket=new WebSocket(ENDPOINT);}catch{scheduleRetry('Could not connect to the race server. Retrying…');return;}
+   else setConnectionMessage(mode==='websocket'?(retries?'Reconnecting to the race server…':'Connecting to the race server…'):'Connecting using HTTPS…');
+   let socket:RaceSocket;
+   try{socket=mode==='websocket'?new WebSocket(ENDPOINT):new HttpRaceSocket(mode==='direct'?DIRECT_HTTP:SAME_ORIGIN_HTTP);}catch{scheduleRetry('Could not connect to the race server. Retrying…');return;}
    ws=socket;wsRef.current=socket;samples=0;lastMessage=performance.now();
    deadline=window.setTimeout(()=>{
     if(current(socket)&&!ready)scheduleRetry('Connection timed out. Retrying automatically…');
@@ -101,10 +114,10 @@ function useOnline(){
    socket.onclose=()=>{if(current(socket))scheduleRetry('Connection closed. Retrying automatically…');};
    socket.onerror=()=>{if(current(socket))scheduleRetry('Unable to reach the race server. Retrying automatically…');};
   }
-  const retryNow=()=>{if(!disposed){retries=0;connect();}};
+  const retryNow=()=>{if(!disposed){retries=0;advanceTransport();connect();}};
   const resumeConnection=()=>{
    if(disposed||document.visibilityState==='hidden')return;
-   if(!ready||!ws||ws.readyState!==WebSocket.OPEN||performance.now()-lastMessage>HEARTBEAT_TIMEOUT)retryNow();
+   if(!ready||!ws||ws.readyState!==WebSocket.OPEN||performance.now()-lastMessage>HEARTBEAT_TIMEOUT){retries=0;connect();}
    else ping(ws);
   };
   retryRef.current=retryNow;
@@ -112,7 +125,7 @@ function useOnline(){
   connect();
   return()=>{disposed=true;window.removeEventListener('online',resumeConnection);document.removeEventListener('visibilitychange',resumeConnection);retire();retryRef.current=()=>{};};
  },[]);
- return {room,id,connected,error,setError,results,state,rtt,send,leave,connectionMessage,retry:()=>retryRef.current()};
+ return {room,id,connected,error,setError,results,state,rtt,send,leave,connectionMessage,transport,retry:()=>retryRef.current()};
 
 }
 
@@ -237,7 +250,7 @@ export default function OnlineApp({onCareer,initialCode=''}:{onCareer:()=>void;i
  const copy=async()=>{if(!room)return;try{await navigator.clipboard.writeText(room.code);setCopied(true);setTimeout(()=>setCopied(false),2000);}catch{net.setError('Room code: '+room.code);}};
  if(room&&(room.phase==='loading'||room.phase==='racing')&&me)return <OnlineRace key={room.code+':'+room.round} room={room} id={id} save={save} network={net} onLeave={leave}/>;
  const level=getLevel(room?.level??1);
- return <div className="hr-career"><header className="hr-header"><button className="hr-text-button" onClick={leave}><ArrowLeft size={20}/> Career</button><div className="hr-brand"><div><b>HURDLE <span>RIVALS</span></b><small>ONLINE MULTIPLAYER</small></div></div><span className={'hr-connection '+(connected?'online':'')}><Wifi size={16}/>{connected?'Online':'Connecting'}</span></header>
+ return <div className="hr-career"><header className="hr-header"><button className="hr-text-button" onClick={leave}><ArrowLeft size={20}/> Career</button><div className="hr-brand"><div><b>HURDLE <span>RIVALS</span></b><small>ONLINE MULTIPLAYER</small></div></div><span className={'hr-connection '+(connected?'online':'')}><Wifi size={16}/>{connected?(net.transport==='websocket'?'Online':'Online · HTTPS'):'Connecting'}</span></header>
  <main className="hr-main hr-online-main">
  {error&&<div role="alert" className="hr-warning">{error}</div>}
  {!connected&&<div className="hr-online-status" role="status"><span>{net.connectionMessage}</span><button type="button" className="hr-secondary hr-retry-connection" onClick={net.retry}><RefreshCw size={16}/> Retry now</button></div>}
