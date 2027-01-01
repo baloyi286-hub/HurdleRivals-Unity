@@ -1,12 +1,14 @@
 import {createServer} from 'node:http';
 import {randomInt,randomBytes} from 'node:crypto';
 import {WebSocketServer,WebSocket} from 'ws';
+import {createVoiceHub} from './voice.mjs';
 import {createOnlineRace,stepRace} from '../career/engine';
 import {LEVEL_COUNT} from '../career/progression';
 import {isAthleteId,athleteName,defaultOutfit} from '../career/athletes';
 
 const PORT=Number(process.env.PORT||8080),MAX_ROOMS=100,MAX_CLIENTS=900;
 const rooms=new Map(),sessions=new Map(),httpPeers=new Map();
+const voice=createVoiceHub(sessions);
 const ACTIONS=new Set(['left','right','jump','roll','push','throw','boost']);
 const ALPHABET='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const code=()=>Array.from({length:6},()=>ALPHABET[randomInt(ALPHABET.length)]).join('');
@@ -20,7 +22,7 @@ function playerProfile(msg){
 }
 const originAllowed=origin=>origin==='https://hurdlerivals.online'||origin==='https://www.hurdlerivals.online'||origin==='https://appassets.androidplatform.net'||/^https:\/\/hurdle-rivals-mobile-test(?:-[a-z0-9.-]+)?\.vercel\.app$/i.test(origin)||(!process.env.RAILWAY_ENVIRONMENT&&/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin));
 const server=createServer((req,res)=>{
- if(req.url==='/health'){res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});return res.end(JSON.stringify({status:'ok',protocol:1,rooms:rooms.size,maxPlayers:8,transports:['websocket','https']}));}
+ if(req.url==='/health'){res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});return res.end(JSON.stringify({status:'ok',protocol:1,rooms:rooms.size,maxPlayers:8,transports:['websocket','https'],voice:true}));}
  if(req.url?.startsWith('/transport/')){handleHttp(req,res).catch(()=>reply(res,400,{error:'Invalid request'}));return;}
  res.writeHead(404);res.end('Not found');
 });
@@ -29,6 +31,10 @@ server.on('upgrade',(req,socket,head)=>{
  const origin=req.headers.origin||'';
  // Mobile Android WebView and public website, plus local development.
  const allowed=originAllowed(origin);
+ if(req.url==='/voice'){
+  if(!allowed||voice.wss.clients.size>=MAX_CLIENTS){socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');socket.destroy();return;}
+  socket.setNoDelay(true);voice.wss.handleUpgrade(req,socket,head,ws=>voice.wss.emit('connection',ws));return;
+ }
  if(req.url!='/ws'||(!allowed&&origin!=='')||wss.clients.size+httpPeers.size>=MAX_CLIENTS){socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');socket.destroy();return;}
  socket.setNoDelay(true);wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws));
 });
@@ -45,7 +51,7 @@ function snapshot(room){
  broadcast(room,{type:'state',round:room.round,tick:room.tick,phase:room.phase,time:race.time,countdown:race.countdown,runners,acks:room.players.map(p=>p.lastInput??0),pickups:race.pickups.filter(p=>p.taken).map(p=>p.id),collectedBy:Object.fromEntries(race.pickups.filter(p=>p.taken&&p.collector!==undefined).map(p=>[p.id,p.collector])),hurdles:Object.fromEntries(race.obstacles.filter(o=>o.body).map(o=>[o.id,Object.fromEntries(Object.entries(o.body).map(([k,v])=>[k,typeof v==='number'?n(v):v]))])),shots:race.shots,resources:race.humans});
 }
 function removePlayer(room,p){
- sessions.delete(p.token);if(p.ws){p.ws.player=null;p.ws=null;}
+ voice.close(p);sessions.delete(p.token);if(p.ws){p.ws.player=null;p.ws=null;}
  if(room.phase==='lobby'){
   room.players=room.players.filter(q=>q!==p);
   if(room.host===p.id)room.host=room.players[0]?.id;
@@ -56,7 +62,7 @@ function removePlayer(room,p){
  lobby(room);
 }
 function reset(room){
- for(const p of room.players)if(p.left||!p.ws)sessions.delete(p.token);
+ for(const p of room.players)if(p.left||!p.ws){voice.close(p);sessions.delete(p.token);}
  room.players=room.players.filter(p=>!p.left&&p.ws);
  if(!room.players.some(p=>p.id===room.host))room.host=room.players[0]?.id;
  room.phase='lobby';room.race=null;delete room.nextLevel;room.players.forEach(p=>{p.ready=false;p.actions=[];});lobby(room);
@@ -140,7 +146,7 @@ function handle(ws,msg){
 // as WebSocket players, not a separate matchmaking server.
 function disconnect(ws){
  const p=ws.player;
- if(p&&p.ws===ws){p.ws=null;p.disconnectedAt=Date.now();p.ready=false;p.actions=[];p.lastInput=p.lastReceived;if(!p.room.players.some(q=>q.ws))p.room.emptySince=Date.now();lobby(p.room);}
+ if(p&&p.ws===ws){voice.close(p);p.ws=null;p.disconnectedAt=Date.now();p.ready=false;p.actions=[];p.lastInput=p.lastReceived;if(!p.room.players.some(q=>q.ws))p.room.emptySince=Date.now();lobby(p.room);}
 }
 function reply(res,status,data){
  if(res.destroyed||res.writableEnded)return;
@@ -260,7 +266,7 @@ setInterval(()=>{
   if(r.phase==='loading'&&now>r.loadDeadline){reset(r);broadcast(r,{type:'error',message:'Some athletes did not load in time. Ready up and try again.'});}
   for(const p of [...r.players])if(!p.left&&!p.ws&&p.disconnectedAt&&now-p.disconnectedAt>90000)removePlayer(r,p);
   if((r.emptySince&&now-r.emptySince>90000)||(r.phase==='lobby'&&now-r.activity>3600000)||(r.phase==='results'&&now-r.finishedAt>600000)){
-   for(const p of r.players){sessions.delete(p.token);if(p.ws){send(p.ws,{type:'error',message:'Room expired.'});p.ws.player=null;p.ws.close(4000,'Room expired');}}
+   for(const p of r.players){voice.close(p);sessions.delete(p.token);if(p.ws){send(p.ws,{type:'error',message:'Room expired.'});p.ws.player=null;p.ws.close(4000,'Room expired');}}
    rooms.delete(c);
   }
  }

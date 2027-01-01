@@ -25,3 +25,35 @@
 .hr-online-status{padding:10px;color:#ffc344!important}
 @media(max-width:400px){.hr-connection{font-size:0}.hr-online-main{padding-top:12px}.hr-player{gap:7px}}
 .hr-online-panel .hr-name-label select{width:100%;min-width:0;font:inherit;font-weight:700;min-height:44px}
+
+/* Private-room voice UI: compact, touch-friendly and separate from race input. */
+.hr-voice-card{padding:14px}
+.hr-voice-panel{display:flex;flex-direction:column;gap:10px;color:#f3f6fc}
+.hr-voice-heading,.hr-voice-title,.hr-voice-state,.hr-voice-actions{display:flex;align-items:center;gap:8px}
+.hr-voice-heading,.hr-voice-state{justify-content:space-between}
+.hr-voice-title{color:#ffc344;min-width:0}.hr-voice-title h3{color:#f3f6fc;font-size:16px;margin:0}
+.hr-voice-note,.hr-voice-state{color:#b6c5d7;font-size:12px;line-height:1.45;margin:0}
+.hr-voice-state>span:first-child{display:flex;align-items:center;gap:6px}
+.hr-voice-state i{width:8px;height:8px;border-radius:100%;background:#a7b3c1}
+.hr-voice-state i.live{background:#83e4b3}
+.hr-voice-actions>*{flex:1;min-width:0;font-size:12px;min-height:42px}
+.hr-voice-mic.on{border-color:#82e4b3;color:#82e4b3;background:#193b37}
+.hr-voice-leave{color:#f3c2bf}
+.hr-voice-members{display:flex;flex-direction:column;gap:5px;max-height:248px;overflow:auto;overscroll-behavior:contain}
+.hr-voice-member{display:flex;align-items:center;gap:9px;padding:7px;background:#213346;border:1px solid #3b5066;border-radius:8px}
+.hr-voice-member>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.hr-voice-member b{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hr-voice-member small{font-size:11px;color:#b6c5d7}
+.hr-voice-avatar{color:#b7c9dc;background:#152638;border-radius:50%;display:grid;place-items:center;width:31px;height:31px}
+.hr-voice-avatar.speaking{color:#9cecc0;box-shadow:0 0 0 2px #76da9a}
+.hr-voice-icon{border:1px solid #4c6076;border-radius:8px;background:#182b3d;color:#e7edf5;display:grid;place-items:center;width:40px;height:40px;flex-shrink:0}
+.hr-voice-icon.muted{color:#fca5a5;background:#392731}
+.hr-voice-indicator{display:inline-flex;vertical-align:middle;margin-left:3px;color:#a9bbc9}.hr-voice-indicator.speaking{color:#83e4b3}
+.hr-voice-error{font-size:12px;color:#ffcb75;line-height:1.4;margin:0}
+.hr-voice-race{position:fixed;z-index:25;top:max(72px,calc(env(safe-area-inset-top) + 65px));left:max(8px,env(safe-area-inset-left));max-width:min(310px,calc(100% - 16px));pointer-events:none;touch-action:auto}
+.hr-voice-race-bar{display:flex;align-items:center;gap:5px;pointer-events:auto;width:max-content;max-width:100%}
+.hr-voice-hud-button{min-height:36px;background:#142238e8;border:1px solid #ffffff80;color:#f3f6fc;border-radius:9px;display:flex;align-items:center;justify-content:center;gap:5px;padding:6px 9px;font-size:11px;font-weight:750;touch-action:manipulation}
+.hr-voice-hud-button.live,.hr-voice-talking{color:#83e4b3}.hr-voice-hud-button.talking{border-color:#83e4b3;background:#214535}
+.hr-voice-talking{background:#142238e8;border-radius:7px;padding:6px;display:grid;place-items:center}
+.hr-voice-race>.hr-voice-panel{pointer-events:auto;margin-top:6px;width:min(300px,calc(100vw - 16px));max-height:calc(100dvh - 145px);overflow-y:auto;overscroll-behavior:contain;padding:12px;background:#17283bf7;border:1px solid #566a7e;border-radius:12px;box-shadow:0 8px 28px #0008}
+@media(max-height:450px){.hr-voice-race{top:54px}.hr-voice-race>.hr-voice-panel{max-height:calc(100dvh - 100px)}}

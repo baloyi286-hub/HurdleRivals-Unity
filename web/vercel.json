@@ -8,6 +8,9 @@
   "functions": {
     "api/race-ws.mjs": {
       "maxDuration": 300
+    },
+    "api/voice-ws.mjs": {
+      "maxDuration": 300
     }
   }
 }
