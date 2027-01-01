@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import {type GLTF} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {clone} from 'three/examples/jsm/utils/SkeletonUtils.js';
 import {getConfig} from '../constants';
+import {ImpactRagdoll} from './ImpactRagdoll';
 import type {AthleteId, RunnerAnimData} from '../types';
 import type {Outfit} from '../career/progression';
 import {getRunner,useRunnerAssets} from './runnerAssets';
@@ -34,6 +35,25 @@ function selectClip(data: RunnerAnimData): Clip {
   }
 }
 const cyclic: ReadonlySet<Clip> = new Set(['Idle','Crouch','Run','Victory','Defeat']);
+
+// Make a staged recovery from this athlete's existing rig: chest lifts,
+// one knee comes underneath, then the runner stands and accelerates.
+// The authored crouch replaces the old straight reversal of the fall clip.
+function recoveryClip(scene:THREE.Object3D,clips:any[]){
+ const bones:any[]=[];scene.traverse((o:any)=>{if(o.isBone)bones.push(o);});
+ const getup=clips.find(c=>c.name==='Getup'),crouch=clips.find(c=>c.name==='Crouch'),idle=clips.find(c=>c.name==='Idle');
+ if(!getup||!crouch||!idle)return getup;
+ const saved=bones.map(b=>({p:b.position.clone(),q:b.quaternion.clone()})),samples=bones.map(()=>({p:[] as number[],q:[] as number[]}));
+ const sampler=new THREE.AnimationMixer(scene),times=[0,.20,.47,.64,1];
+ const keys=[[getup,0],[getup,getup.duration*.32],[crouch,crouch.duration*.12],[crouch,crouch.duration*.19],[idle,0]];
+ for(const [clip,time] of keys){
+  sampler.stopAllAction();const a=sampler.clipAction(clip);a.reset().play();a.paused=true;a.time=time;sampler.update(0);
+  bones.forEach((b,i)=>{samples[i].p.push(...b.position.toArray());samples[i].q.push(...b.quaternion.toArray());});
+ }
+ sampler.stopAllAction();sampler.uncacheRoot(scene);
+ bones.forEach((b,i)=>{b.position.copy(saved[i].p);b.quaternion.copy(saved[i].q);});
+ return new THREE.AnimationClip('Getup',1,bones.flatMap((b,i)=>[new THREE.VectorKeyframeTrack(b.name+'.position',times,samples[i].p),new THREE.QuaternionKeyframeTrack(b.name+'.quaternion',times,samples[i].q)]));
+}
 
 function AnimatedModel({gltf, animRef, castShadow = true, paused = false, outfit, cinematic=false}: {
   gltf: GLTF;
@@ -85,9 +105,21 @@ function AnimatedModel({gltf, animRef, castShadow = true, paused = false, outfit
       }
     });
     const mixer = new THREE.AnimationMixer(scene);
-    const actions = new Map(gltf.animations.map((clip) => [clip.name, mixer.clipAction(clip)]));
-    return {scene, mixer, actions, customMaterials};
+    const recovery=recoveryClip(scene,gltf.animations);
+    const actions = new Map(gltf.animations.map((clip) => [clip.name, mixer.clipAction(clip.name==='Getup'&&recovery?recovery:clip)]));
+    scene.updateWorldMatrix(true,true);
+    const ragdoll=new ImpactRagdoll(scene);
+    const root=ragdoll.bones.get('Root');
+    // Sample the actual bind-pose shoe sole in foot coordinates, so floor
+    // support follows the rig's rotating ankles rather than a fixed capsule.
+    const soles:{bone:THREE.Object3D;point:THREE.Vector3}[]=[];
+    for(const [side,x] of [['L',.122],['R',-.122]] as const){
+      const foot=ragdoll.bones.get('Foot'+side);
+      if(foot)for(const z of [-.063,.164])soles.push({bone:foot,point:foot.worldToLocal(scene.localToWorld(new THREE.Vector3(x,.025,z)))});
+    }
+    return {scene, mixer, actions, customMaterials, ragdoll,root,soles,soleTemp:new THREE.Vector3()};
   }, [gltf, castShadow, outfit, cinematic]);
+  const stride=useRef(0);
   const active = useRef<{name: Clip; action: ReturnType<typeof THREE.AnimationMixer.prototype.clipAction>} | null>(null);
 
   useEffect(() => {
@@ -104,11 +136,18 @@ function AnimatedModel({gltf, animRef, castShadow = true, paused = false, outfit
     const dt = Math.min(rawDelta, 0.08);
     const name = selectClip(data);
     const action = model.actions.get(name) ?? model.actions.get('Idle');
+    // Keep the last live running pose as the impulse's starting posture
+    // (not the first frame of the canned fall).  
+    if(data.impact&&name==='Fall'&&model.ragdoll.serial!==data.impact.serial){
+      model.ragdoll.start(data.impact,Math.max(0,data.stateTime),-data.y/1.1);
+    }
     if (!action) return;
 
     if (active.current?.name !== name) {
+      if(name==='Run'&&data.gait!==undefined)stride.current=data.gait;
       const previous = active.current?.action;
       action.reset();
+      action.paused=false;
       action.enabled = true;
       action.setEffectiveWeight(1);
       action.setLoop(cyclic.has(name) ? THREE.LoopRepeat : THREE.LoopOnce, cyclic.has(name) ? Infinity : 1);
@@ -120,26 +159,49 @@ function AnimatedModel({gltf, animRef, castShadow = true, paused = false, outfit
 
     // Run cadence tracks the simulation speed, including power boosts.
     if (name === 'Run') {
-      action.setEffectiveTimeScale(THREE.MathUtils.clamp(0.85 + data.speedRatio * 0.95 + (data.surging ? 0.18 : 0), 0.8, 2.4));
+      if(data.gait!==undefined){
+        // The contact cycle is driven by actual movement, not render FPS.
+        // Smooth the network's phase reconciliation around the wrap point.
+        const error=((data.gait-stride.current+1.5)%1)-.5;
+        if(!paused)stride.current=(stride.current+dt*THREE.MathUtils.clamp(data.speedRatio*16.2/7.6,.15,2.55)+error*Math.min(1,dt*9)+1)%1;
+        action.paused=true;action.time=action.getClip().duration*stride.current;
+      }else{action.paused=false;action.setEffectiveTimeScale(THREE.MathUtils.clamp(0.85 + data.speedRatio * 0.95 + (data.surging ? 0.18 : 0), 0.8, 2.4));}
     } else if (name === 'Jump') {
       // Jump and hurdle are two states within one continuous physics-controlled jump.
       // Seek the same clip as vertical velocity changes, rather than jumping twice.
-      const initialVy = Math.max(1, getConfig('jumpVelocity'));
+      const initialVy = data.gait===undefined?Math.max(1, getConfig('jumpVelocity')):10.6;
       const progress = THREE.MathUtils.clamp((initialVy - data.vy) / (2 * initialVy), 0, 0.999);
       action.paused = true;
       action.time = action.getClip().duration * progress;
+    } else if(name==='Getup'&&data.impact){
+      action.paused=true;action.time=action.getClip().duration*THREE.MathUtils.clamp(data.stateTime/data.impact.recover,0,.999);
     } else {
       const realDuration = name === 'Roll' ? 0.72 : name === 'Land' ? 0.14 : name === 'PushLeft' || name === 'PushRight' ? 0.26 :
         name === 'Stumble' ? (data.animState === 'pushed' ? 0.22 : 0.72) :
-        name === 'Fall' ? 0.44 : name === 'Getup' ? 0.39 : null;
+        name === 'Fall' ? (data.impact?.down??.44) : name === 'Getup' ? (data.impact?.recover??.39) : null;
       action.setEffectiveTimeScale(realDuration ? action.getClip().duration / realDuration : 1);
     }
 
     if (!paused) model.mixer.update(dt);
     else model.mixer.update(0);
+    if(data.impact&&name==='Fall'&&model.ragdoll.active){
+      if(!paused)model.ragdoll.advance(Math.min(data.impact.down,data.stateTime+.008),-data.y/1.1);
+      model.ragdoll.apply();
+    }else if(name==='Getup'&&model.ragdoll.active){
+      // Recover from the actual settled pose; blend into the existing
+      // hand/leg-assisted stand-up animation instead of snapping upright.
+      model.ragdoll.blendToAnimation(data.stateTime/.30);
+    }else if(name!=='Fall'){
+      model.ragdoll.active=false;
+      if((name==='Run'||(name==='Getup'&&data.stateTime>.30))&&model.root&&data.gait!==undefined){
+        model.scene.updateWorldMatrix(true,true);let floor=Infinity;
+        for(const sole of model.soles){const p=model.scene.worldToLocal(sole.bone.localToWorld(model.soleTemp.copy(sole.point)));floor=Math.min(floor,p.y);}
+        if(floor<.012){model.root.position.y+=Math.min(.13,.012-floor);}
+      }
+    }
 
     if (lean.current && !paused) {
-      const roll = name === 'Stumble' && data.animState === 'pushed' ? -data.pushDir * 0.22 : -data.lateralLean * 0.16;
+      const roll = data.impact?0:name === 'Stumble' && data.animState === 'pushed' ? -data.pushDir * 0.22 : -data.lateralLean * 0.16;
       lean.current.rotation.z = THREE.MathUtils.lerp(lean.current.rotation.z, roll, Math.min(1, dt * 10));
     }
     if (aura.current) aura.current.visible = data.surging&&!cinematic;

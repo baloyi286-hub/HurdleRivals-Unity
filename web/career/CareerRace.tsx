@@ -14,6 +14,7 @@ import {createRace,currentRank,nextObstacle,stepRace,type RaceState,type Action,
 import type {CareerSave,RaceResult} from './progression';
 import {createRaceGestures} from './gestures';
 import {createPickupVisual,updatePickupVisual} from './pickupPresentation';
+import {HURDLE_COM} from './racePhysics';
 
 export function repairCanvas(gl:any, wrapper:HTMLElement|null){
  const canvas=gl.domElement as HTMLCanvasElement;
@@ -66,14 +67,14 @@ function CourseObjects({race}:{race:RaceState}){
  const contact=useMemo(()=>{const mat=new THREE.MeshBasicMaterial({map:softContactTexture(),transparent:true,depthWrite:false,opacity:.64});const geo=new THREE.PlaneGeometry(2.7,.88);geo.rotateX(-Math.PI/2);const mesh=new THREE.InstancedMesh(geo,mat,race.obstacles.length),o=new THREE.Object3D(),t=createTrackSample();race.obstacles.forEach((v,i)=>{sampleTrack(v.s,LANE_CENTERS[v.lane],t);o.position.set(t.x,.025,t.z);o.rotation.y=t.rotY;o.updateMatrix();mesh.setMatrixAt(i,o.matrix);});mesh.computeBoundingSphere();return mesh;},[race]);
  useEffect(()=>()=>{contact.geometry.dispose();contact.material.map?.dispose();contact.material.dispose();THREE.InstancedMesh.prototype.dispose.call(contact);},[contact]);
  const batches=useMemo(()=>{
-  const groups=new Map<string,{shape:Part['shape'];color:string;emissive:boolean;matrices:any[]}>();
+  const groups=new Map<string,{shape:Part['shape'];color:string;emissive:boolean;matrices:any[];parts:{id:number;local:any}[]}>();
   const root=new THREE.Object3D(),dummy=new THREE.Object3D(),pose=createTrackSample();
   for(const o of race.obstacles){
    sampleTrack(o.s,LANE_CENTERS[o.lane],pose);root.position.set(pose.x,0,pose.z);root.rotation.set(0,pose.rotY,0);root.updateMatrix();
    for(const p of obstacleParts(o.kind)){
     const key=p.shape+'|'+p.color+'|'+!!p.emissive;
-    if(!groups.has(key))groups.set(key,{shape:p.shape,color:p.color,emissive:!!p.emissive,matrices:[]});
-    dummy.position.set(p.x,p.y,p.z);dummy.rotation.set(0,p.ry??0,0);dummy.scale.set(p.sx,p.sy,p.sz);dummy.updateMatrix();groups.get(key)!.matrices.push(new THREE.Matrix4().multiplyMatrices(root.matrix,dummy.matrix));
+    if(!groups.has(key))groups.set(key,{shape:p.shape,color:p.color,emissive:!!p.emissive,matrices:[],parts:[]});
+    dummy.position.set(p.x,p.y,p.z);dummy.rotation.set(0,p.ry??0,0);dummy.scale.set(p.sx,p.sy,p.sz);dummy.updateMatrix();groups.get(key)!.matrices.push(new THREE.Matrix4().multiplyMatrices(root.matrix,dummy.matrix));groups.get(key)!.parts.push({id:o.id,local:dummy.matrix.clone()});
    }
   }
   return Array.from(groups.values()).map(g=>{
@@ -91,10 +92,17 @@ function CourseObjects({race}:{race:RaceState}){
        #include <opaque_fragment>`);
     };material.customProgramCacheKey=()=>'hr-fire-shader-v1';
    }
-   const mesh=new THREE.InstancedMesh(geometry,material,g.matrices.length);g.matrices.forEach((m,i)=>mesh.setMatrixAt(i,m));mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();mesh.castShadow=!g.emissive;mesh.receiveShadow=true;return mesh;
+   const mesh=new THREE.InstancedMesh(geometry,material,g.matrices.length);g.matrices.forEach((m,i)=>mesh.setMatrixAt(i,m));mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();if(mesh.boundingSphere)mesh.boundingSphere.radius+=6;mesh.castShadow=!g.emissive;mesh.receiveShadow=true;mesh.userData.parts=g.parts;return mesh;
   });
  },[race]);
  useEffect(()=>()=>batches.forEach(m=>{m.geometry.dispose();m.material.dispose();THREE.InstancedMesh.prototype.dispose.call(m);}),[batches]);
+ // Keep the existing instanced hurdle meshes, but change their matrices
+ // whenever physics moves the body. All pieces move as one rigid object.
+ const dynamic=useMemo(()=>{
+  const byId=new Map<number,{mesh:THREE.InstancedMesh;index:number;local:any;original:any}[]>();
+  for(const mesh of batches){mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);(mesh.userData.parts as {id:number;local:any}[]).forEach((part,index)=>{const list=byId.get(part.id)??[];const original=new THREE.Matrix4();mesh.getMatrixAt(index,original);list.push({mesh,index,local:part.local,original});byId.set(part.id,list);});}
+  return {byId,dirty:new Set<number>(),completed:new Map<number,string>(),track:createTrackSample(),base:new THREE.Object3D(),body:new THREE.Object3D(),pivot:new THREE.Matrix4().makeTranslation(0,-HURDLE_COM,0),world:new THREE.Matrix4(),matrix:new THREE.Matrix4(),shadow:new THREE.Object3D()};
+ },[batches]);
  const pickups=useRef<Record<number,THREE.Group|null>>({});
  const pickupVisuals=useMemo(()=>race.pickups.map(()=>createPickupVisual()),[race]);
  const receiverPose=useMemo(createTrackSample,[]);
@@ -102,6 +110,28 @@ function CourseObjects({race}:{race:RaceState}){
  useFrame(({clock},dt)=>{
   const t=clock.elapsedTime;
   for(const mesh of batches)if(mesh.material.userData.flameTime)mesh.material.userData.flameTime.value=t;
+  for(let i=0;i<race.obstacles.length;i++){
+   const o=race.obstacles[i],b=o.body,parts=dynamic.byId.get(o.id);
+   if(!parts)continue;
+   if(!b&&!dynamic.dirty.has(o.id))continue;
+   // A stopped body only updates once, including authoritative reconciles.
+   const key=b?.sleep?[b.s,b.x,b.y,b.pitch,b.yaw].join(','):'';
+   if(key&&dynamic.completed.get(o.id)===key)continue;
+   if(key)dynamic.completed.set(o.id,key);else dynamic.completed.delete(o.id);
+   sampleTrack(o.s+(b?.s??0),LANE_CENTERS[o.lane]+(b?.x??0),dynamic.track);
+   const pose=dynamic.track;
+   if(b){
+    dynamic.dirty.add(o.id);
+    dynamic.base.position.set(pose.x,0,pose.z);dynamic.base.rotation.set(0,pose.rotY,0);dynamic.base.updateMatrix();
+    dynamic.body.position.set(0,b.y,0);dynamic.body.rotation.set(-b.pitch,b.yaw,0,'YXZ');dynamic.body.updateMatrix();
+    dynamic.world.multiplyMatrices(dynamic.base.matrix,dynamic.body.matrix).multiply(dynamic.pivot);
+    for(const part of parts){dynamic.matrix.multiplyMatrices(dynamic.world,part.local);part.mesh.setMatrixAt(part.index,dynamic.matrix);part.mesh.instanceMatrix.needsUpdate=true;}
+   }else{
+    dynamic.dirty.delete(o.id);for(const part of parts){part.mesh.setMatrixAt(part.index,part.original);part.mesh.instanceMatrix.needsUpdate=true;}
+   }
+   dynamic.shadow.position.set(pose.x,.025,pose.z);dynamic.shadow.rotation.set(0,pose.rotY+(b?.yaw??0),0);dynamic.shadow.scale.set(1,1,b?1+.6*Math.abs(Math.sin(b.pitch)):1);dynamic.shadow.updateMatrix();contact.setMatrixAt(i,dynamic.shadow.matrix);contact.instanceMatrix.needsUpdate=true;
+  }
+
   for(let n=0;n<race.pickups.length;n++){
    const item=race.pickups[n],g=pickups.current[item.id];if(!g)continue;
    const v=updatePickupVisual(pickupVisuals[n],item,dt);
@@ -134,8 +164,8 @@ function Projectiles({race}:{race:RaceState}){
  useFrame(()=>{for(let i=0;i<refs.current.length;i++){const mesh=refs.current[i],shot=race.shots[i];if(!mesh)continue;mesh.visible=!!shot;if(!shot)continue;const r=race.runners[shot.target],t=Math.min(1,shot.age/shot.duration);sampleTrack(shot.fromS+(r.s-shot.fromS)*t,shot.fromLat+(r.lat-shot.fromLat)*t,pose);mesh.position.set(pose.x,1.15+Math.sin(Math.PI*t)*.85,pose.z);}});
  return <group>{Array.from({length:8},(_,i)=>i).map(i=><mesh visible={false} key={i} ref={(m:THREE.Mesh|null)=>{refs.current[i]=m;}}><sphereGeometry args={[.20,12,10]}/><meshStandardMaterial color="#22d3ee" emissive="#1aa5bc" emissiveIntensity={.5}/></mesh>)}</group>;
 }
-type Hud={animation:string;height:number;lane:number;rank:number;progress:number;countdown:number;time:number;balls:number;coins:number;power:number;message:string;next:string;nextDistance:number;speed:number;opponents:{name:string;progress:number;id:number}[]};
-function snapshot(race:RaceState):Hud{const p=race.runners[0],n=nextObstacle(race);return {animation:p.anim.animState,height:p.y,lane:p.lane,rank:currentRank(race),progress:p.s/race.spec.distance,countdown:Math.ceil(race.countdown),time:race.time,balls:race.balls,coins:race.coins,power:race.power,message:race.calloutTime>0?race.callout:'',next:n?hazardNames[n.kind]:'',nextDistance:n?Math.round(n.s-p.s):0,speed:Math.round(p.speed*3.6),opponents:race.runners.slice(1).map(r=>({name:r.name,progress:Math.max(0,r.s/race.spec.distance),id:r.id}))};}
+type Hud={fallenHurdles:number;animation:string;height:number;lane:number;rank:number;progress:number;countdown:number;time:number;balls:number;coins:number;power:number;message:string;next:string;nextDistance:number;speed:number;opponents:{name:string;progress:number;id:number}[]};
+function snapshot(race:RaceState):Hud{const p=race.runners[0],n=nextObstacle(race);return {fallenHurdles:race.obstacles.filter(o=>!!o.body).length,animation:p.anim.animState,height:p.y,lane:p.lane,rank:currentRank(race),progress:p.s/race.spec.distance,countdown:Math.ceil(race.countdown),time:race.time,balls:race.balls,coins:race.coins,power:race.power,message:race.calloutTime>0?race.callout:'',next:n?hazardNames[n.kind]:'',nextDistance:n?Math.round(n.s-p.s):0,speed:Math.round(p.speed*3.6),opponents:race.runners.slice(1).map(r=>({name:r.name,progress:Math.max(0,r.s/race.spec.distance),id:r.id}))};}
 type GraphicsMode='auto'|'cinematic'|'performance';
 type OnlineControls={frame:(dt:number)=>void;action:(a:Action)=>void;connected:boolean;outfits:Outfit[];loading:boolean;onRenderReady:()=>void;cancel?:()=>void};
 const RaceWorld=React.memo(function RaceWorld({race,save,paused,queue,onHud,onDone,online,graphics}:{race:RaceState;save:CareerSave;paused:boolean;queue:React.MutableRefObject<Action[]>;onHud:(h:Hud)=>void;onDone:(r:RaceResult)=>void;online?:OnlineControls;graphics:GraphicsMode}){
@@ -163,7 +193,7 @@ const RaceWorld=React.memo(function RaceWorld({race,save,paused,queue,onHud,onDo
    online.frame(delta);
    if(warmFrames.current<3&&++warmFrames.current===3)online.onRenderReady();
   }
-  else if(!paused&&!race.done){let remain=Math.min(delta,.15),actions=queue.current.splice(0);while(remain>.0001){const dt=Math.min(remain,1/60);stepRace(race,dt,actions);actions=[];remain-=dt;}}
+  else if(!paused&&!race.done){let remain=Math.min(delta,.35),actions=queue.current.splice(0);while(remain>.0001){const dt=Math.min(remain,1/60);stepRace(race,dt,actions);actions=[];remain-=dt;}}
   else queue.current.length=0;
   const p=race.runners[0];sampleTrack(p.s,p.lat,pose);sampleTrack(p.s+8.5,p.lat*.65,ahead);
   const portrait=size.height>size.width,dist=portrait?7.45:4.9;
@@ -225,7 +255,7 @@ export function LoadedCareerRace({save,level,onDone,onExit,race,online}:RaceProp
  useEffect(()=>{const vis=()=>{if(document.hidden)setPaused(true);};document.addEventListener('visibilitychange',vis);return()=>document.removeEventListener('visibilitychange',vis);},[]);
  useEffect(()=>{if(paused)queue.current.length=0;},[paused]);
  const button=(action:Action,label:string,icon:React.ReactNode,extra='')=><button type="button" aria-label={label} className={'hr-control '+extra} onPointerDown={e=>{e.preventDefault();push(action);}} onClick={e=>{if(e.detail===0)push(action);}}>{icon}<span>{label}</span></button>;
- return <div className={'hr-race'+(active?' hr-gestures-active':'')} data-player-animation={hud.animation} data-player-height={hud.height.toFixed(3)} data-player-lane={hud.lane}
+ return <div className={'hr-race'+(active?' hr-gestures-active':'')} data-knocked-hurdles={hud.fallenHurdles} data-player-animation={hud.animation} data-player-height={hud.height.toFixed(3)} data-player-lane={hud.lane}
   onPointerDown={gestureStart}
   onPointerMove={e=>gestures.move(e.pointerId,e.clientX,e.clientY)}
   onPointerUp={e=>gestures.end(e.pointerId,e.clientX,e.clientY,performance.now())}

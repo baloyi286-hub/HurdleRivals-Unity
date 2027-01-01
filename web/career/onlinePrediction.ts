@@ -3,13 +3,15 @@
 // inputs. No predicted collision, pickup or finish is submitted to the server.
 import {createOnlineRace,stepRace,type Action,type RaceResources,type Runner,type RaceState} from './engine';
 
+import {copyHurdle,type HurdleBody} from './racePhysics';
+
 export const RACE_TICK=1/60;
 const TICK_MS=1000/60;
 const MAX_LEAD_MS=450;
 const MAX_PENDING=32;
 export type WireRunner=Pick<Runner,'s'|'lat'|'lane'|'speed'|'y'|'finished'|'withdrawn'|'anim'> &
- Partial<Pick<Runner,'vy'|'roll'|'slow'|'fall'|'push'|'pushDir'|'cooldown'|'boost'|'age'|'bufferRemaining'>> & {bufferedMove?:'jump'|'roll'|null};
-export type PredictionSnapshot={tick:number;time:number;countdown:number;runner:WireRunner;resources:RaceResources;pickups:number[];ack:number};
+ Partial<Pick<Runner,'vy'|'roll'|'slow'|'fall'|'push'|'pushDir'|'cooldown'|'boost'|'age'|'bufferRemaining'|'impact'|'impactSerial'|'lateralVelocity'|'landing'|'gait'>> & {bufferedMove?:'jump'|'roll'|null};
+export type PredictionSnapshot={tick:number;time:number;countdown:number;runner:WireRunner;resources:RaceResources;pickups:number[];hurdles?:Record<number,HurdleBody>;ack:number};
 type Input={seq:number;tick:number;action:Action;pushDir?:number};
 export class OnlinePrediction{
  readonly sim:RaceState;
@@ -44,10 +46,11 @@ export class OnlinePrediction{
   const r=this.player,w=s.runner;
   Object.assign(r,{...w,anim:r.anim,id:0,seen:new Set<number>(),lastS:w.s});
   Object.assign(r.anim,w.anim);
-  Object.assign(r,{vy:w.vy??w.anim.vy,roll:w.roll??0,slow:w.slow??0,fall:w.fall??0,push:w.push??0,pushDir:w.pushDir??w.anim.pushDir,cooldown:w.cooldown??0,boost:w.boost??0,age:w.age??s.time,bufferedMove:w.bufferedMove??undefined,bufferRemaining:w.bufferRemaining??0});
+  Object.assign(r,{vy:w.vy??w.anim.vy,roll:w.roll??0,slow:w.slow??0,fall:w.fall??0,push:w.push??0,pushDir:w.pushDir??w.anim.pushDir,cooldown:w.cooldown??0,boost:w.boost??0,age:w.age??s.time,bufferedMove:w.bufferedMove??undefined,bufferRemaining:w.bufferRemaining??0,impact:w.impact?{...w.impact}:undefined,impactSerial:w.impactSerial??0,lateralVelocity:w.lateralVelocity??0,landing:w.landing??0,gait:w.gait??w.anim.gait??0});
   Object.assign(this.resources,s.resources);
   this.sim.time=s.time;this.sim.countdown=s.countdown;this.sim.done=null;this.sim.shots.length=0;
   const taken=new Set(s.pickups);for(const p of this.sim.pickups){p.taken=taken.has(p.id);p.collector=undefined;}
+  for(const o of this.sim.obstacles)o.body=copyHurdle(s.hurdles?.[o.id]);
   this.tick=s.tick;
  }
  private simulateTo(to:number){

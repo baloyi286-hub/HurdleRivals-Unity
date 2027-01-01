@@ -4,6 +4,7 @@ import {ArrowLeft,Copy,Flag,Users,Wifi,Share2,Check,RefreshCw} from 'lucide-reac
 import {ATHLETE_IDS,athleteName,defaultOutfit,type Outfit} from './athletes';
 import {loadCareer,getLevel,LEVEL_COUNT,type CareerSave} from './progression';
 import {createOnlineRace,type Action,type RaceResources,type Shot} from './engine';
+import {copyHurdle,stepHurdle,type HurdleBody} from './racePhysics';
 import {OnlinePrediction,type WireRunner} from './onlinePrediction';
 import type {AthleteId} from '../types';
 import {useRunnerAssets} from '../components/runnerAssets';
@@ -16,7 +17,7 @@ const ENDPOINT=import.meta.env.VITE_MULTIPLAYER_WS||(location.hostname==='localh
 const SESSION_KEY='hurdle-rivals-online-v1';
 type Profile={id:string;name:string;athlete:AthleteId;outfit:Outfit;connected:boolean;ready:boolean};
 type Room={code:string;host:string;phase:'lobby'|'loading'|'racing'|'results';level:number;nextLevel?:number;round:number;players:Profile[]};
-type State={type:'state';round:number;tick:number;phase:Room['phase'];time:number;countdown:number;receivedAt:number;runners:WireRunner[];acks?:number[];pickups:number[];collectedBy?:Record<number,number>;shots:Shot[];resources:Record<number,RaceResources>};
+type State={type:'state';round:number;tick:number;phase:Room['phase'];time:number;countdown:number;receivedAt:number;runners:WireRunner[];acks?:number[];pickups:number[];hurdles?:Record<number,HurdleBody>;collectedBy?:Record<number,number>;shots:Shot[];resources:Record<number,RaceResources>};
 type Result={id:string;name:string;athlete:AthleteId;time:number|null;distance:number;rank:number};
 type Session={id:string;code:string;token:string};
 const getSession=():Session|null=>{try{return JSON.parse(sessionStorage.getItem(SESSION_KEY)||'null');}catch{return null;}};
@@ -92,11 +93,12 @@ function OnlineRace({room,id,save,network,onLeave}:{room:Room;id:string;save:Car
    p.taken=taken.has(p.id);
    if(!p.taken)p.collector=undefined;
   }
+  for(const o of race.obstacles)o.body=copyHurdle(incoming.hurdles?.[o.id]);
   race.shots=incoming.shots.map(q=>({...q,target:order.indexOf(q.target)})).filter(q=>q.target>=0);
   const w=incoming.runners[serverIndex];
   if(w&&h&&incoming.acks){
    const before=predictor.player.s,wasReady=predictor.ready;
-   predictor.reconcile({tick:incoming.tick,time:incoming.time,countdown:incoming.countdown,runner:w,resources:h,pickups:incoming.pickups,ack:incoming.acks[serverIndex]??0},incoming.receivedAt,network.rtt.current);
+   predictor.reconcile({tick:incoming.tick,time:incoming.time,countdown:incoming.countdown,runner:w,resources:h,pickups:incoming.pickups,hurdles:incoming.hurdles,ack:incoming.acks[serverIndex]??0},incoming.receivedAt,network.rtt.current);
    // Smooth only longitudinal reconciliation, not jump/roll/steering. A large
    // correction (e.g. a real collision) must still be shown immediately.
    if(wasReady&&previous&&incoming.countdown<=0){
@@ -137,6 +139,13 @@ function OnlineRace({room,id,save,network,onLeave}:{room:Room;id:string;save:Car
   // Cosmetic anticipation only. Keep the inventory and ownership from
   // snapshots. If the server disagrees, restore the item or animate it to
   // the actual winner of the pickup.
+  // Interpolate motion between authoritative impact snapshots. Local
+  // anticipation remains visual; the server decides which hurdles topple.
+  for(let i=0;i<race.obstacles.length;i++){
+   const o=race.obstacles[i],auth=t.hurdles?.[o.id],predicted=predictor.sim.obstacles[i]?.body;
+   if(auth){if(!o.body)o.body=copyHurdle(auth);if(o.body&&!o.body.sleep)stepHurdle(o.body,Math.min(dt,.1));}
+   else o.body=hasPrediction?copyHurdle(predicted):undefined;
+  }
   const local=race.runners[0];
   for(let i=0;i<race.pickups.length;i++){
    const p=race.pickups[i],predicted=predictor.sim.pickups[i];

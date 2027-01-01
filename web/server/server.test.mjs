@@ -49,6 +49,16 @@ try{
  const pickup=await host.next(m=>m.type==='state'&&m.pickups.length>0,10000);
  for(const item of pickup.pickups){assert.ok(Number.isInteger(pickup.collectedBy[item]));assert.ok(pickup.collectedBy[item]>=0&&pickup.collectedBy[item]<8);}
  assert.ok(Object.values(pickup.resources).some(r=>r.coins>=5));
+ // Physics is authoritative: a missed hurdle creates a shared rigid
+ // body and a timed fall, followed by a separate get-up state.
+ const impact=await host.next(m=>m.type==='state'&&Object.keys(m.hurdles??{}).length>0&&m.runners.some(r=>r.anim.animState==='fall'&&r.anim.impact?.kind==='hurdle'),10000);
+ const obstacleId=Object.keys(impact.hurdles)[0];
+ const witness=await all[7].next(m=>m.type==='state'&&m.tick===impact.tick,5000);
+ assert.deepEqual(witness.hurdles,impact.hurdles);
+ const recovered=await host.next(m=>m.type==='state'&&m.tick>impact.tick&&m.runners.some(r=>r.anim.animState==='getup'),10000);
+ assert.ok(recovered.hurdles[obstacleId]);
+ const settled=await host.next(m=>m.type==='state'&&m.hurdles?.[obstacleId]?.sleep,10000);
+ assert.ok(settled.hurdles[obstacleId].pitch>1.2);
  // Resume with the private session token while a room is racing.
  all[7].ws.close();await host.next(m=>m.type==='room'&&m.room.players.length===8&&!m.room.players[7].connected);
  const resumed=client();await resumed.next(m=>m.type==='hello');

@@ -63,6 +63,9 @@ export interface RunnerAnimData {
   y: number;
   vy: number;
   surging: boolean;
+  /** Authoritative impact metadata and distance-driven stride phase. */
+  impact?: import("./career/racePhysics").Impact;
+  gait?: number;
 }
 
 export interface RaceHudSnapshot {
