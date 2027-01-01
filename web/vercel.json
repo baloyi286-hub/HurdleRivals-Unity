@@ -9,8 +9,5 @@
     "api/race-ws.mjs": {
       "maxDuration": 300
     }
-  },
-  "regions": [
-    "ams1"
-  ]
+  }
 }
