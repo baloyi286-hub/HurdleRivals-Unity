@@ -72,3 +72,12 @@ for(let i=0;i<4;i++)stepRace(b,RACE_TICK,[],{});
 assert.ok(r.vy>0&&r.y>.1&&r.anim.animState==='jump');
 assert.equal(r.bufferedMove,undefined);
 console.log('PASS: one near-landing swipe is buffered and jumps as soon as eligible.');
+
+// Even when the displayed rival is slightly outside contact range, a tap
+// must animate immediately rather than waiting for the server's acknowledgement.
+const local=createOnlineRace(people,1),pred=new OnlinePrediction(local.runners[0],1);
+local.countdown=0;local.runners[0].speed=12;
+pred.reconcile({tick:10,time:0,countdown:0,runner:{...local.runners[0],anim:{...local.runners[0].anim}},resources:local.humans[0],pickups:[],ack:0},0,300);
+assert.ok(pred.input('push',0,()=>true));
+assert.equal(pred.player.anim.animState,'push');assert.equal(pred.player.pushDir,0);
+console.log('PASS: an early forward shove animates locally without falsely applying a remote hit.');

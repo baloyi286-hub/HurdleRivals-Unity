@@ -6,7 +6,7 @@ import {newHurdleBody,stepHurdle,nearestLane,type ImpactKind,type Impact,type Hu
 export type Action='left'|'right'|'jump'|'roll'|'push'|'throw'|'boost';
 export type RaceObstacle={id:number;s:number;lane:number;kind:ObstacleKind;body?:HurdleBody};
 export type Pickup={id:number;s:number;lane:number;kind:'coin'|'ball';taken:boolean;collector?:number;predictedCollector?:number};
-export type Runner={withdrawn?:boolean;bufferedMove?:'jump'|'roll';bufferRemaining?:number;id:number;athlete:AthleteId;name:string;s:number;lat:number;lane:number;speed:number;maxSpeed:number;strength:number;y:number;vy:number;roll:number;slow:number;fall:number;push:number;pushDir:number;cooldown:number;boost:number;finished:number;seen:Set<number>;anim:RunnerAnimData;age:number;nextDecision:number;lastS:number;impact?:Impact;impactSerial?:number;lateralVelocity?:number;landing?:number;gait?:number};
+export type Runner={withdrawn?:boolean;bufferedMove?:'jump'|'roll';bufferRemaining?:number;id:number;athlete:AthleteId;name:string;s:number;lat:number;lane:number;speed:number;maxSpeed:number;strength:number;y:number;vy:number;roll:number;slow:number;fall:number;push:number;pushDir:number;shoveWindow?:number;cooldown:number;boost:number;finished:number;seen:Set<number>;anim:RunnerAnimData;age:number;nextDecision:number;lastS:number;impact?:Impact;impactSerial?:number;lateralVelocity?:number;landing?:number;gait?:number};
 export type Shot={id:number;target:number;fromS:number;fromLat:number;fromY?:number;age:number;duration:number;finished:boolean};
 export type RaceResources={coins:number;balls:number;clears:number;power:number;callout:string;calloutTime:number;throwCooldown:number};
 export type OnlineRunner={athlete:AthleteId;name:string};
@@ -70,7 +70,7 @@ function knockDown(r:Runner,kind:ImpactKind,side:number,force:number,forward=1){
  const down=kind==='fire'?.94:kind==='push'?.72:.76,recover=.78;
  r.impact={serial:(r.impactSerial??0)+1,kind,side,forward,force,down,recover};
  r.impactSerial=r.impact.serial;r.fall=down+recover;
- r.slow=Math.max(r.slow,r.fall+.22);r.roll=0;r.push=0;r.boost=0;r.landing=0;
+ r.slow=Math.max(r.slow,r.fall+.22);r.roll=0;r.push=0;r.shoveWindow=0;r.boost=0;r.landing=0;
  r.lateralVelocity=side*(kind==='push'?Math.min(4.8,2.7+force*.2):kind==='ball'?1.7:.8);
  // Momentum goes in the direction of contact. A rear shove carries the
  // victim forward briefly before friction stops the fallen body.
@@ -78,12 +78,22 @@ function knockDown(r:Runner,kind:ImpactKind,side:number,force:number,forward=1){
  // Preserve airborne height; gravity continues through the impact.
  if(r.y<.04){r.y=0;r.vy=0;}
 }
-// Front contact has priority over adjacent athletes. Do not let an input
-// reach backwards, through a runner, or across more than one lane.
+// Front contact has priority over adjacent athletes. The reach includes
+// arm extension and the player's approach during a tap/short network trip.
+// Exact centre overlap is contact, not a gap. Never forward-shove a runner
+// behind or in another lane ahead of the attacker.
+export const FRONT_SHOVE_REACH=3.0;
+export const FRONT_SHOVE_WIDTH=1.25;
+export const SHOVE_DURATION=.38;
+export const SHOVE_COOLDOWN=1.05;
+export const SHOVE_MISS_COOLDOWN=.45;
+export const SHOVE_CONTACT_WINDOW=.30;
+const onFeet=(r:Runner)=>!r.finished&&!r.withdrawn&&r.fall<=0&&r.roll<=0&&r.y<.25&&r.vy<=0;
+export const canShove=(r:Runner)=>onFeet(r)&&r.cooldown<=0;
 export function shoveDirection(attacker:Runner,target:Runner):number|undefined{
  if(target.id===attacker.id||target.finished||target.withdrawn||target.fall>0||Math.abs(target.y-attacker.y)>.65)return;
  const ds=target.s-attacker.s,dx=target.lat-attacker.lat;
- if(ds>=.12&&ds<=1.85&&Math.abs(dx)<=.86)return 0;
+ if(ds>=0&&ds<=FRONT_SHOVE_REACH&&Math.abs(dx)<=FRONT_SHOVE_WIDTH)return 0;
  if(ds>=-.65&&ds<=1.25&&Math.abs(dx)>.50&&Math.abs(dx)<=2.65)return Math.sign(dx);
 }
 export function findShoveTarget(runners:Runner[],attacker:Runner){
@@ -92,12 +102,32 @@ export function findShoveTarget(runners:Runner[],attacker:Runner){
   return Number(frontB)-Number(frontA)||Math.hypot(a.s-attacker.s,a.lat-attacker.lat)-Math.hypot(b.s-attacker.s,b.lat-attacker.lat)||a.id-b.id;
  })[0];
 }
-export const SHOVE_DURATION=.38;
 function attack(s:RaceState,attacker:Runner,target:Runner){
  const dir=shoveDirection(attacker,target);if(dir===undefined)return;
- attacker.push=SHOVE_DURATION;attacker.pushDir=dir;attacker.cooldown=1.05;
+ attacker.shoveWindow=0;attacker.push=SHOVE_DURATION;attacker.pushDir=dir;attacker.cooldown=SHOVE_COOLDOWN;
  if(attacker.strength>=target.strength&&target.fall<=0){knockDown(target,'push',attacker.pushDir,Math.min(9,4+(attacker.strength-target.strength)*.6),dir===0?1:.28);target.slow=Math.max(target.slow,1.5+Math.min(1,(attacker.strength-target.strength)*.12));const a=human(s,attacker.id),t=human(s,target.id);if(a)tell(a,'SHOVE LANDED!');if(t)tell(t,'RIVAL SHOVED YOU!',1);}
  else {const a=human(s,attacker.id);if(a)tell(a,target.fall>0?'RIVAL IS RECOVERING':'TOO STRONG — TRAIN STRENGTH',1.8);}
+}
+// A missed tap still initiates a forward, two-handed reach. Check real
+// contact on the next few simulation ticks as the runners close the gap
+// or finish changing lanes. No hit is awarded merely for pressing push.
+function startShove(s:RaceState,p:Runner,h:RaceResources){
+ if(!canShove(p)){
+  if(p.fall>0||p.roll>0||p.y>=.25||p.vy>0)tell(h,'SHOVE WHILE ON YOUR FEET',.8);
+  return;
+ }
+ const target=findShoveTarget(s.runners,p);
+ if(target){attack(s,p,target);return;}
+ p.push=SHOVE_DURATION;p.pushDir=0;p.cooldown=SHOVE_MISS_COOLDOWN;
+ p.shoveWindow=SHOVE_CONTACT_WINDOW;
+}
+function finishShoveWindow(s:RaceState,p:Runner,h:RaceResources,dt:number){
+ if(!(p.shoveWindow && p.shoveWindow>0))return;
+ if(!onFeet(p)){p.shoveWindow=0;return;}
+ const target=findShoveTarget(s.runners,p);
+ if(target){attack(s,p,target);return;}
+ p.shoveWindow=Math.max(0,p.shoveWindow-dt);
+ if(p.shoveWindow===0)tell(h,'GET CLOSER TO SHOVE',1);
 }
 function chooseAI(s:RaceState,r:Runner){
  if(r.finished||r.fall>0)return;
@@ -143,15 +173,14 @@ export function stepRace(s:RaceState,dt:number,actions:Action[],onlineActions?:R
   if((action==='left'||action==='right')&&p.fall<=0)p.lane=clamp(p.lane+(action==='left'?-1:1),0,3);
   else if(action==='jump'||action==='roll')jumpOrRoll(s,p,action);
   else if(action==='boost'&&p.fall<=0){if(h.power>=35&&p.boost<=0){h.power-=35;p.boost=2.0;tell(h,'BOOST!',.8);}else if(p.boost<=0)tell(h,'BUILD POWER TO BOOST',1);}
-  else if(action==='push'&&p.cooldown<=0&&p.fall<=0&&p.roll<=0&&p.y<.25){
-   const target=findShoveTarget(s.runners,p);
-   if(target)attack(s,p,target);else tell(h,'GET CLOSER TO SHOVE',1);
-  }else if(action==='throw'&&h.throwCooldown<=0&&p.fall<=0){
+  else if(action==='push')startShove(s,p,h);
+  else if(action==='throw'&&h.throwCooldown<=0&&p.fall<=0){
    const target=s.runners.filter(r=>r.id!==p.id&&!r.finished&&!r.withdrawn&&r.s>p.s+.3&&r.s-p.s<=30).sort((a,b)=>a.s-b.s)[0];
    if(!h.balls)tell(h,'COLLECT A DISC FIRST',1);else if(!target)tell(h,'NO RIVAL AHEAD IN RANGE',1);
    else {h.balls--;h.throwCooldown=.7;s.shots.push({id:++s.nextShot,target:target.id,fromS:p.s,fromLat:p.lat,fromY:p.y+1.12,age:0,duration:.29+Math.min(.62,(target.s-p.s)/48),finished:false});tell(h,'DISC AWAY!',.6);}
   }
  }
+ finishShoveWindow(s,p,h,dt);
  }
  for(const r of s.runners){
   if(r.withdrawn){setAnim(r,'idle',dt,r.lat);continue;}

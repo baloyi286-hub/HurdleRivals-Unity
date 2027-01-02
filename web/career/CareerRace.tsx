@@ -11,7 +11,7 @@ import {softContactTexture} from '../components/cinematic/materials';
 import {RoundedBoxGeometry} from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import {mergeGeometries} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {createTrackSample,sampleTrack,LANE_CENTERS} from '../trackMath';
-import {createRace,currentRank,nextObstacle,stepRace,discFlight,type RaceState,type Action,type Runner} from './engine';
+import {canShove,findShoveTarget,createRace,currentRank,nextObstacle,stepRace,discFlight,type RaceState,type Action,type Runner} from './engine';
 import type {CareerSave,RaceResult} from './progression';
 import {createRaceGestures} from './gestures';
 import {createPickupVisual,updatePickupVisual} from './pickupPresentation';
@@ -199,8 +199,8 @@ function Projectiles({race}:{race:RaceState}){
  // at 16 for 8 racers (including brief overlap near the end of a flight).
  return <group>{Array.from({length:16},(_,i)=><group visible={false} key={i} ref={(m:THREE.Group|null)=>{refs.current[i]=m;}}><group ref={(m:THREE.Group|null)=>{spins.current[i]=m;}}><FlyingDisc/></group></group>)}</group>;
 }
-type Hud={fallenHurdles:number;animation:string;height:number;lane:number;rank:number;progress:number;countdown:number;time:number;balls:number;coins:number;power:number;message:string;next:string;nextDistance:number;speed:number;opponents:{name:string;progress:number;id:number}[]};
-function snapshot(race:RaceState):Hud{const p=race.runners[0],n=nextObstacle(race);return {fallenHurdles:race.obstacles.filter(o=>!!o.body).length,animation:p.anim.animState,height:p.y,lane:p.lane,rank:currentRank(race),progress:p.s/race.spec.distance,countdown:Math.ceil(race.countdown),time:race.time,balls:race.balls,coins:race.coins,power:race.power,message:race.calloutTime>0?race.callout:'',next:n?hazardNames[n.kind]:'',nextDistance:n?Math.round(n.s-p.s):0,speed:Math.round(p.speed*3.6),opponents:race.runners.slice(1).map(r=>({name:r.name,progress:Math.max(0,r.s/race.spec.distance),id:r.id}))};}
+type Hud={shoveReady:boolean;fallenHurdles:number;animation:string;height:number;lane:number;rank:number;progress:number;countdown:number;time:number;balls:number;coins:number;power:number;message:string;next:string;nextDistance:number;speed:number;opponents:{name:string;progress:number;id:number}[]};
+function snapshot(race:RaceState):Hud{const p=race.runners[0],n=nextObstacle(race);return {shoveReady:race.countdown<=0&&canShove(p)&&!!findShoveTarget(race.runners,p),fallenHurdles:race.obstacles.filter(o=>!!o.body).length,animation:p.anim.animState,height:p.y,lane:p.lane,rank:currentRank(race),progress:p.s/race.spec.distance,countdown:Math.ceil(race.countdown),time:race.time,balls:race.balls,coins:race.coins,power:race.power,message:race.calloutTime>0?race.callout:'',next:n?hazardNames[n.kind]:'',nextDistance:n?Math.round(n.s-p.s):0,speed:Math.round(p.speed*3.6),opponents:race.runners.slice(1).map(r=>({name:r.name,progress:Math.max(0,r.s/race.spec.distance),id:r.id}))};}
 type GraphicsMode='auto'|'cinematic'|'performance';
 type OnlineControls={frame:(dt:number)=>void;action:(a:Action)=>void;connected:boolean;outfits:Outfit[];loading:boolean;onRenderReady:()=>void;cancel?:()=>void};
 const RaceWorld=React.memo(function RaceWorld({race,save,paused,queue,onHud,onDone,online,graphics}:{race:RaceState;save:CareerSave;paused:boolean;queue:React.MutableRefObject<Action[]>;onHud:(h:Hud)=>void;onDone:(r:RaceResult)=>void;online?:OnlineControls;graphics:GraphicsMode}){
@@ -290,7 +290,7 @@ export function LoadedCareerRace({save,level,onDone,onExit,race,online}:RaceProp
  useEffect(()=>{const vis=()=>{if(document.hidden)setPaused(true);};document.addEventListener('visibilitychange',vis);return()=>document.removeEventListener('visibilitychange',vis);},[]);
  useEffect(()=>{if(paused)queue.current.length=0;},[paused]);
  const button=(action:Action,label:string,icon:React.ReactNode,extra='')=><button type="button" aria-label={label} className={'hr-control '+extra} onPointerDown={e=>{e.preventDefault();push(action);}} onClick={e=>{if(e.detail===0)push(action);}}>{icon}<span>{label}</span></button>;
- return <div className={'hr-race'+(active?' hr-gestures-active':'')} data-knocked-hurdles={hud.fallenHurdles} data-player-animation={hud.animation} data-player-height={hud.height.toFixed(3)} data-player-lane={hud.lane}
+ return <div className={'hr-race'+(active?' hr-gestures-active':'')} data-knocked-hurdles={hud.fallenHurdles} data-player-animation={hud.animation} data-player-height={hud.height.toFixed(3)} data-player-lane={hud.lane} data-push-in-range={hud.shoveReady}
   onPointerDown={gestureStart}
   onPointerMove={e=>gestures.move(e.pointerId,e.clientX,e.clientY)}
   onPointerUp={e=>gestures.end(e.pointerId,e.clientX,e.clientY,performance.now())}
@@ -314,7 +314,7 @@ export function LoadedCareerRace({save,level,onDone,onExit,race,online}:RaceProp
   {hud.message&&hud.countdown===0&&<div className="hr-callout">{hud.message}</div>}
   {hud.next&&hud.countdown===0&&<div className="hr-next-hazard">{hud.next} <b>{hud.nextDistance} m</b></div>}
   <div className="hr-power"><Zap size={14}/><div><i style={{width:hud.power+'%'}}/></div><b>{Math.floor(hud.power)}%</b></div>
-  <div className="hr-race-controls"><div className="hr-steer">{button('left','Left',<ArrowLeft/>)}{button('right','Right',<ArrowRight/>)}</div><div className="hr-actions">{button('throw','Throw',<Disc3/>,hud.balls?'hr-active':'hr-muted')}{button('push','Push',<Hand/>)}{button('boost','Boost',<Zap/>,hud.power>=35?'hr-active':'hr-muted')}{button('roll','Roll',<RotateCw/>,'hr-roll')}{button('jump','Jump',<ArrowUp/>,'hr-jump')}</div></div>
+  <div className="hr-race-controls"><div className="hr-steer">{button('left','Left',<ArrowLeft/>)}{button('right','Right',<ArrowRight/>)}</div><div className="hr-actions">{button('throw','Throw',<Disc3/>,hud.balls?'hr-active':'hr-muted')}{button('push','Push',<Hand/>,hud.shoveReady?'hr-active':'')}{button('boost','Boost',<Zap/>,hud.power>=35?'hr-active':'hr-muted')}{button('roll','Roll',<RotateCw/>,'hr-roll')}{button('jump','Jump',<ArrowUp/>,'hr-jump')}</div></div>
   {paused&&<div className="hr-overlay"><div className="hr-modal" role="dialog" aria-label="Race paused"><h2>{confirmExit?'Leave race?':online?'Race menu':'Race paused'}</h2><p>{confirmExit?'You will leave this race.':online?'Online races cannot be paused. Your runner continues while this menu is open.':'Your race will continue from exactly where you stopped.'}</p>{!confirmExit&&<p className="hr-gesture-help">Swipe up to jump, down to roll, left or right to steer. Tap to push, double tap to boost. Use Throw to launch a spinning disc.</p>}{!confirmExit&&<label className="hr-graphics-setting">Graphics quality<select aria-label="Graphics quality" value={graphics} onChange={e=>setGraphics(e.target.value as GraphicsMode)}><option value="auto">Auto (recommended)</option><option value="cinematic">Cinematic</option><option value="performance">Performance</option></select></label>}{confirmExit?<><button className="hr-primary" onClick={onExit}>Leave race</button><button className="hr-secondary" onClick={()=>setConfirmExit(false)}>Keep playing</button></>:<><button className="hr-primary" onClick={()=>setPaused(false)}><Play size={18}/> Resume</button><button className="hr-secondary" onClick={()=>setConfirmExit(true)}>Exit to career</button></>}</div></div>}
  </div>;
 }

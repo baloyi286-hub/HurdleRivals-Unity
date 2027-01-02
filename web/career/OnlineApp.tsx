@@ -197,7 +197,7 @@ function OnlineRace({room,id,save,network,onLeave}:{room:Room;id:string;save:Car
     const predicted=predictor.player;
     correction.current*=Math.exp(-Math.min(dt,.1)*18);
     r.s=Math.min(race.spec.distance,predicted.s+correction.current);r.fall=predicted.fall;
-    r.lat=predicted.lat;r.y=predicted.y;r.lane=predicted.lane;r.speed=predicted.speed;
+    r.lat=predicted.lat;r.y=predicted.y;r.lane=predicted.lane;r.speed=predicted.speed;r.cooldown=predicted.cooldown;r.roll=predicted.roll;
     r.finished=from.finished;r.withdrawn=from.withdrawn;
     Object.assign(r.anim,predicted.anim);r.anim.y=r.y;
     race.power=predictor.resources.power;
@@ -209,7 +209,7 @@ function OnlineRace({room,id,save,network,onLeave}:{room:Room;id:string;save:Car
     const y=from.y>0?Math.max(0,from.y+from.anim.vy*lead-13*lead*lead):from.y;
     const snap=t.countdown>0||Math.abs(r.s-s)>6||t.tick===0||!!from.finished;
     r.s=snap?s:r.s+(s-r.s)*factor;r.lat=snap?from.lat:r.lat+(from.lat-r.lat)*factor;r.y=snap?y:r.y+(y-r.y)*factor;
-    r.lane=from.lane;r.fall=from.fall??0;r.finished=from.finished;r.speed=from.speed;r.withdrawn=from.withdrawn;
+    r.lane=from.lane;r.fall=from.fall??0;r.cooldown=from.cooldown??0;r.roll=from.roll??0;r.finished=from.finished;r.speed=from.speed;r.withdrawn=from.withdrawn;
     Object.assign(r.anim,from.anim);r.anim.y=r.y;r.anim.stateTime=from.anim.stateTime+Math.min(.1,age);
    }
   }
@@ -235,7 +235,9 @@ function OnlineRace({room,id,save,network,onLeave}:{room:Room;id:string;save:Car
   readSnapshot();
   const incoming=target.current;
   if(!incoming?.acks){network.send({type:'action',action:a,round:room.round});return;}
-  const p=predictor.player;
+  // Use the same visible runner position as the button's in-range cue.
+  // Only the pose is predicted; the server still awards all impacts.
+  const p=race.runners[0];
   const near=a==='push'?findShoveTarget(race.runners,p):undefined;
   predictor.input(a,performance.now(),seq=>network.send({type:'action',action:a,round:room.round,seq}),near?shoveDirection(p,near):undefined);
  };

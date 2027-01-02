@@ -24,6 +24,31 @@ try{
  await new Promise((resolve,reject)=>{server.once('error',reject);server.stdout.once('data',resolve);server.once('exit',()=>reject(Error('Server exited')));});
  const health=await (await fetch('http://localhost:'+port+'/health')).json();assert.equal(health.maxPlayers,8);assert.ok(health.transports.includes('https'));
  if(mixed){const denied=await fetch('http://localhost:'+port+'/transport/open',{method:'POST',headers:{'Content-Type':'application/json',Origin:'https://unrelated.example'},body:'{}'});assert.equal(denied.status,403);const expired=await fetch('http://localhost:'+port+'/transport/poll',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:'invalid'})});assert.equal(expired.status,410);}
+ // Reproduce a two-phone race: steer behind the runner in front while
+ // rolling briefly to create a realistic longitudinal gap. Push once.
+ const rear=client(),ahead=client(mixed);
+ await Promise.all([rear.next(m=>m.type==='hello'),ahead.next(m=>m.type==='hello')]);
+ rear.send({type:'create',athlete:'john',name:'Rear'});
+ const pair=await rear.next(m=>m.type==='joined');
+ ahead.send({type:'join',code:pair.room.code,athlete:'mary',name:'Ahead'});await ahead.next(m=>m.type==='joined');
+ rear.send({type:'ready',ready:true});ahead.send({type:'ready',ready:true});
+ await rear.next(m=>m.type==='room'&&m.room.players.length===2&&m.room.players.every(p=>p.ready));
+ rear.send({type:'start'});await rear.next(m=>m.type==='state'&&m.phase==='loading');
+ rear.send({type:'loaded',round:1});ahead.send({type:'loaded',round:1});
+ await rear.next(m=>m.type==='state'&&m.phase==='racing'&&m.countdown===0,6000);
+ rear.send({type:'action',round:1,action:'right',seq:1});rear.send({type:'action',round:1,action:'roll',seq:2});
+ await rear.next(m=>m.type==='state'&&m.acks[0]===2&&m.runners[0].roll>0);
+ const aligned=await rear.next(m=>m.type==='state'&&m.acks[0]===2&&m.runners[0].roll===0&&m.runners[1].s>m.runners[0].s&&Math.abs(m.runners[0].lat-m.runners[1].lat)<.5);
+ rear.send({type:'action',round:1,action:'push',seq:3});
+ const pairHit=await rear.next(m=>m.type==='state'&&m.tick>aligned.tick&&m.acks[0]===3&&m.runners[1].impact?.kind==='push');
+ assert.equal(pairHit.runners[0].anim.pushDir,0);
+ assert.equal(pairHit.runners[1].anim.animState,'fall');assert.equal(pairHit.runners[1].impact.forward,1);
+ // HTTPS coalesces snapshots; the next visible snapshot carries the same impact.
+ const pairWitness=await ahead.next(m=>m.type==='state'&&m.tick>=pairHit.tick&&m.runners[1].impact?.kind==='push');
+ assert.deepEqual(pairWitness.runners[1].impact,pairHit.runners[1].impact);
+ await rear.next(m=>m.type==='state'&&m.tick>pairHit.tick&&m.runners[1].anim.animState==='getup');
+ rear.send({type:'leave'});ahead.send({type:'leave'});
+ console.log('PASS: two real '+(mixed?'mixed-transport':'WebSocket')+' clients, steering behind rival, one push, shared forward fall and get-up.');
  const host=client();await host.next(m=>m.type==='hello');host.send({type:'create',athlete:'john',name:'Host'});
  const joined=await host.next(m=>m.type==='joined');const code=joined.room.code;
  host.send({type:'ping',at:12345});assert.equal((await host.next(m=>m.type==='pong')).at,12345);
